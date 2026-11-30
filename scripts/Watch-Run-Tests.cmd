@@ -17,6 +17,10 @@ echo === YouTube send test (needs ffmpeg, about a minute) ===
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-YouTubeSync.ps1"
 if errorlevel 1 set FAILED=1
 echo.
+echo === Remove-watched test ===
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-RemoveWatched.ps1"
+if errorlevel 1 set FAILED=1
+echo.
 echo === Watch-safe rules tests ===
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-WatchSafe.ps1"
 if errorlevel 1 set FAILED=1

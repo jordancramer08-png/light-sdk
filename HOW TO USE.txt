@@ -120,10 +120,27 @@ Watch-Phone-Sync.cmd
          3 Back up saved places          4 Restore saved places
          5 Give Watch access to its files (after a fresh install)
          6 Pre-convert titles on this PC (no phone needed)
+         7 Send YouTube videos (from D:\Youtube, by channel)
+         8 Remove everything I have already watched (frees space)
          Q Quit
     4. Follow the questions. Type Q and press Enter when done.
   With no phone it offers to pre-convert (option 6) instead; answer N to stop.
   Its own backups (option 3) go to Documents\Watch-Backups.
+
+  Option 8, "Remove everything I have already watched":
+    What: finds every movie, YouTube video and TV season on the phone that
+          you have watched to the end, and offers to delete them to make room.
+          A TV season is only offered when EVERY episode in it is watched.
+          Your watched marks and saved places stay on the phone, so a title
+          sent again later still shows as watched. Nothing on D: is touched.
+    Steps:
+      1. Plug in and unlock the phone.
+      2. Double-click "Watch-Phone-Sync.cmd", type 8 and press Enter.
+      3. A list appears with everything watched already ticked [x].
+         To KEEP one, type its number and press Enter (the tick goes away).
+      4. Type D and press Enter.
+      5. It shows what will be deleted and how much space comes back.
+         Type Y and press Enter to delete, or N to change nothing.
 
 Watch-Library-Report.cmd
   What: a read-only report of your whole video library: which titles are

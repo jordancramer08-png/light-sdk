@@ -593,3 +593,30 @@ tool code BEFORE any build is installed.
     chapter ticks line up with the seek bar; wide thumbnails look right in list rows.
 - **Build and tests for 1d: PASSED** (BUILD SUCCESSFUL, 20 YouTube tests, 0 failures; log in logs\session13-build.log).
 - **Still to do:** Step 2 improvements, then Phone Day.
+
+## Session 14, Step 2, improvement 1 — "Remove what I've watched" (2026-11-30)
+
+- **New: Watch-Phone-Sync option 8.** Reads `.state/watched.json` from the phone (`Read-StateText`,
+  `Get-WatchedIds`), lists the episode files in every phone season (`Get-PhoneEpisodes`), and picks
+  what is completely watched (`Find-WatchedItems`, all in `WatchCommon.ps1`): a movie when its id
+  (`Collection/Title (Year)`) is watched, a YouTube video when `yt/<videoId>` is watched, a TV season
+  only when EVERY episode in it (`Show/S01E01`) is watched. A season holding a video not named
+  `SxxExx` counts as unclear and is never offered. The list opens with everything ticked; un-tick
+  what to keep, D, then the same confirmation screen as option 2 (`Remove-Picked`, shared with
+  `Invoke-Remove`): nothing is deleted without a Y. Only `Movies/`, `TV/`, `YouTube/` folders are
+  removed (plus an empty collection/show/channel folder); `.state` (watched marks, positions,
+  watchlist, settings) is never touched, so a title sent again still shows watched.
+- **Safety:** the dry-run delete (`Remove-Target`, `Remove-EmptyParent`) now also goes through
+  `Assert-SafeTarget`, so it can never delete inside `D:\Movies`, `D:\Marvel Entertainment`, `D:\TV`
+  or `D:\Youtube`.
+- **Docs:** `HOW TO USE.txt` lists options 7 and 8, with plain steps for 8. `Show-WhatItDoes` and the
+  main menu list option 8.
+- **Tests:** new `scripts\tests\Test-RemoveWatched.ps1` (23 checks, dry run: no watched marks; films,
+  saga film, full season, YouTube video removed; half-watched season, season with an unclear video,
+  unwatched film and video kept; empty saga folder removed; watched.json and positions.json unchanged;
+  second run finds nothing; answering N keeps everything). Added to `Watch-Run-Tests.cmd`.
+  The code had never been run: first run passed 21/21; then the unclear-video rule and 2 checks were added.
+  All five PC test scripts pass: Remove-watched 23, YouTube 92, YouTube send 25, Watch-safe 53,
+  Library tools (rules) 79.
+- Phone not touched this session. Option 8 against the real phone is checked on Phone Day.
+- **Gradle build + unit tests: PASSED** (BUILD SUCCESSFUL; no Kotlin changed; `logs\session14-build.log`).

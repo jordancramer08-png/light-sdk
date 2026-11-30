@@ -538,6 +538,80 @@ function Get-TargetItems {
     return $items
 }
 
+# --- watched titles (for "Remove what I've watched") ----------------------
+
+# Text of one of Watch's saved-place files (.state\<name>) from the phone, or $null.
+function Read-StateText([string]$name) {
+    if ($DryRoot) {
+        $p = Join-Path $DryRoot ".state\$name"
+        if (Test-Path -LiteralPath $p) { return [IO.File]::ReadAllText($p) }
+        return $null
+    }
+    $r = Invoke-Phone ("cat " + (Q "$PhoneRoot/.state/$name") + " 2>/dev/null")
+    if ($r.Code -ne 0 -or $r.Out.Count -eq 0) { return $null }
+    return ($r.Out -join "`n")
+}
+
+# watched.json -> hashtable of title id -> true. Empty when there is none or it cannot be read.
+function Get-WatchedIds {
+    $ids = @{}
+    $text = Read-StateText 'watched.json'
+    if (-not $text) { return $ids }
+    try { $o = $text | ConvertFrom-Json } catch { return $ids }
+    if ($null -eq $o) { return $ids }
+    foreach ($p in $o.PSObject.Properties) { $ids[$p.Name] = $true }
+    return $ids
+}
+
+# For every phone season folder ("TV/Show/Season 01"): the episode codes in it (S01E01...).
+function Get-PhoneEpisodes {
+    $seasons = @{}
+    $files = @()
+    if ($DryRoot) {
+        $tv = Join-Path $DryRoot 'TV'
+        if (Test-Path -LiteralPath $tv) {
+            $files = @(Get-ChildItem -LiteralPath $tv -Recurse -File | ForEach-Object { 'TV/' + $_.FullName.Substring($tv.Length + 1).Replace('\', '/') })
+        }
+    } else {
+        $r = Invoke-Phone "cd $PhoneRoot 2>/dev/null && find TV -mindepth 3 -maxdepth 3 -type f 2>/dev/null"
+        $files = @($r.Out)
+    }
+    foreach ($f in $files) {
+        $f = "$f".Trim()
+        if ($f -notmatch '^(TV/[^/]+/[^/]+)/([^/.][^/]*)\.(mp4|mkv|m4v|avi|webm|mov)$') { continue }
+        $key = $Matches[1]; $base = $Matches[2]
+        # A video not named S01E01 is unclear: "?name" never matches a watched id, so the season stays.
+        $code = "?$base"; if ($base -match '^S\d+E\d+$') { $code = $base.ToUpperInvariant() }
+        if (-not $seasons.ContainsKey($key)) { $seasons[$key] = New-Object System.Collections.Generic.List[string] }
+        $seasons[$key].Add($code)
+    }
+    return $seasons
+}
+
+# Which phone titles are completely watched. $items = Get-TargetItems, $watched = Get-WatchedIds,
+# $seasons = Get-PhoneEpisodes. A movie or YouTube video counts when its id is watched; a TV season
+# counts only when EVERY episode in it is watched. Anything unclear is left out.
+function Find-WatchedItems($items, $watched, $seasons) {
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($it in $items) {
+        $parts = $it.PhoneDir.Split('/')
+        $done = $false
+        if ($parts[0] -eq 'Movies') {
+            $done = $watched.ContainsKey("$($parts[1])/$($parts[2])")
+        } elseif ($parts[0] -eq 'YouTube') {
+            if ($parts[2] -match '\(([A-Za-z0-9_-]{11})\)\s*$') { $done = $watched.ContainsKey("yt/$($Matches[1])") }
+        } elseif ($parts[0] -eq 'TV') {
+            $codes = $null; if ($seasons.ContainsKey($it.PhoneDir)) { $codes = $seasons[$it.PhoneDir] }
+            if ($codes -and $codes.Count -gt 0) {
+                $done = $true
+                foreach ($c in $codes) { if (-not $watched.ContainsKey("$($parts[1])/$c")) { $done = $false; break } }
+            }
+        }
+        if ($done) { $out.Add($it) }
+    }
+    return $out
+}
+
 #---------------------------------------------------------------------------
 # region  LIBRARY CHECK  (can the phone play it? what fixes it?)
 #---------------------------------------------------------------------------
@@ -1077,6 +1151,7 @@ function New-EpisodeJson($item, $ep, $r, [string]$videoName, $tmdbEp, [string]$s
 function Remove-Target([string]$rel) {
     if ($DryRoot) {
         $p = Join-Path $DryRoot $rel
+        Assert-SafeTarget $p
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
         return
     }

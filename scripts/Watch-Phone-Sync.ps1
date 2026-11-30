@@ -63,6 +63,8 @@ function Show-WhatItDoes {
     Write-Host '       (works without the phone), so a later send is just a copy.'
     Write-Host "    7. YouTube: lists the videos in $YouTubeRoot by channel, you pick, and they go"
     Write-Host '       to /sdcard/Watch/YouTube with their pictures, captions and chapters.'
+    Write-Host '    8. Remove watched: lists everything on the phone you have finished and'
+    Write-Host '       frees the space (keeps watched marks and positions).'
     Write-Host '  The source folders are never changed.'
 }
 
@@ -83,6 +85,7 @@ function Read-MainChoice {
     Write-Host '  5  Let Watch read its files (grant file access)'
     Write-Host '  6  Pre-convert titles on this PC now, send later (good overnight)'
     Write-Host '  7  Send YouTube videos to the phone (from D:\Youtube, by channel)'
+    Write-Host '  8  Remove everything I have already watched (frees space)'
     Write-Host '  Q  Quit'
     $a = Read-Host '  Choose'
     if ($null -eq $a) { return 'Q' }
@@ -256,6 +259,7 @@ function Remove-EmptyParent([string]$rel) {
     $parent = $rel.Substring(0, $rel.LastIndexOf('/'))
     if ($DryRoot) {
         $p = Join-Path $DryRoot $parent
+        Assert-SafeTarget $p
         if (-not (Test-Path -LiteralPath $p)) { return }
         $left = @(Get-ChildItem -LiteralPath $p -Directory)
         if ($rel.StartsWith('TV/') -or $rel.StartsWith('YouTube/')) { $empty = ($left.Count -eq 0) } else { $empty = (@(Get-ChildItem -LiteralPath $p -Force).Count -eq 0) }
@@ -270,13 +274,8 @@ function Remove-EmptyParent([string]$rel) {
     }
 }
 
-function Invoke-Remove {
-    Write-Step 'Looking at what is on the phone'
-    $items = @(Get-TargetItems)
-    if ($items.Count -eq 0) { Write-Host '  Nothing is on the phone yet.'; return }
-    $info = @{ Used = 0.0; Free = $null }
-    $picked = @(Select-Titles $items $info 'Pick what to REMOVE from the phone' $false)
-    if ($picked.Count -eq 0) { Write-Host '  Nothing picked. Nothing was changed.'; return }
+# Shows what will go, asks, then deletes the picked titles from the phone.
+function Remove-Picked($picked) {
     Write-Title 'These will be deleted from the phone'
     $bytes = 0.0
     foreach ($it in $picked) { Write-Host ('  {0,9}  {1}' -f (Format-Size $it.Bytes), $it.Label); $bytes += $it.Bytes }
@@ -293,6 +292,34 @@ function Invoke-Remove {
     }
     Write-LastSync
     Write-Good ("  Done: {0} freed." -f (Format-Size $bytes))
+}
+
+function Invoke-Remove {
+    Write-Step 'Looking at what is on the phone'
+    $items = @(Get-TargetItems)
+    if ($items.Count -eq 0) { Write-Host '  Nothing is on the phone yet.'; return }
+    $info = @{ Used = 0.0; Free = $null }
+    $picked = @(Select-Titles $items $info 'Pick what to REMOVE from the phone' $false)
+    if ($picked.Count -eq 0) { Write-Host '  Nothing picked. Nothing was changed.'; return }
+    Remove-Picked $picked
+}
+
+# Option 8: everything finished is ticked already; un-tick what you want to keep.
+function Invoke-RemoveWatched {
+    Write-Step 'Looking at what is on the phone and what you have watched'
+    $items = @(Get-TargetItems)
+    if ($items.Count -eq 0) { Write-Host '  Nothing is on the phone yet.'; return }
+    $watched = Get-WatchedIds
+    if ($watched.Count -eq 0) { Write-Host '  No watched titles are saved yet (watch something to the end first).'; return }
+    $done = @(Find-WatchedItems $items $watched (Get-PhoneEpisodes))
+    if ($done.Count -eq 0) { Write-Host '  Nothing on the phone is fully watched yet. Nothing was changed.'; return }
+    foreach ($it in $done) { $it.Selected = $true }
+    Write-Host ("  {0} watched title(s) are on the phone ({1})." -f $done.Count, (Format-Size (($done | Measure-Object Bytes -Sum).Sum)))
+    Write-Note '  A TV season is listed only when every episode in it is watched.'
+    $info = @{ Used = 0.0; Free = $null }
+    $picked = @(Select-Titles $done $info 'Watched titles to REMOVE from the phone (all picked; un-pick what to keep)' $false)
+    if ($picked.Count -eq 0) { Write-Host '  Nothing picked. Nothing was changed.'; return }
+    Remove-Picked $picked
 }
 
 #--- 3. Backup / 4. Restore ------------------------------------------------
@@ -407,6 +434,7 @@ function Main {
             '5' { Write-Step 'Granting file access'; Invoke-Grant }
             '6' { Invoke-Stage }
             '7' { Invoke-Send -YouTube }
+            '8' { Invoke-RemoveWatched }
             'Q' { return }
         }
     }

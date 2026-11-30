@@ -829,3 +829,34 @@ detached player (and back), behind `FeatureFlags.AUDIO_ONLY` (OFF until Phone Da
 7. Check whether a media notification appears and whether tapping it opens Watch.
 8. Battery/heat: 30 min of Audio only with the screen off should be about as light as Listen.
 If all pass, leave `AUDIO_ONLY = true` and note it here; if the sound stops with the screen off, set it back to false.
+
+## Session 18 — Audio only check-up (2026-11-30)
+
+Checked the Audio only work (committed as "Session 17", commits 6c323f0, c9d6c13, 728f8fe)
+against Jordan's list. Nothing in the app changed this session.
+
+- **SDK change is its own commit:** c9d6c13 "SDK: let detached audio play the sound of a
+  video file" touches only `sdk/client` (LightAudioService.kt, LightAudioPlayer.kt and their
+  test). Only the `watch` branch was pushed; local `main` is still the cloned commit 2162bf4.
+- **Switch:** `FeatureFlags.AUDIO_ONLY = false`. With it off, the Audio only button and the
+  setting are hidden, the player never opens in Audio only, and the normal player is used.
+- **Added to `tool/lighttool.toml`** (nothing else changed; id, label and orientation are the same):
+  - `"android.permission.WAKE_LOCK"` added to `permissions`, next to MANAGE_EXTERNAL_STORAGE.
+  - `capabilities = ["detached-audio"]` (was `[]`): adds the SDK's background media service.
+  - Two comment lines explaining both.
+- **Build:** `.\gradlew.bat :tool:testDebugUnitTest :tool:assembleDebug` passed, tests forced
+  to rerun: 134 tests, 0 failures. Log: `logs\session18-build.log`.
+
+### Phone Day check (Audio only)
+
+1. In `tool\src\main\kotlin\com\jordan\watch\FeatureFlags.kt` set `AUDIO_ONLY = true`, rebuild, install.
+2. Start a movie and let it play for a minute.
+3. Press **Audio only**. The sound should carry on from the same second.
+4. Press the **power button** (screen off). The sound should keep playing (wait 2 minutes;
+   the volume buttons should still work).
+5. **Unplug the headphones** (or turn Bluetooth headphones off). It should pause.
+6. Turn the screen on, press play, then **Show picture** (switch back to video). The video
+   should be at the same second.
+
+If all pass, leave `AUDIO_ONLY = true` and write it here. If the sound stops when the screen
+goes off, set it back to `false` (the normal player is unchanged).

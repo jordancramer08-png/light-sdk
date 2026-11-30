@@ -726,7 +726,9 @@ tool code BEFORE any build is installed.
 - **Open (Jordan):** try the error 43 fix steps in HOW TO USE.txt, then run Watch-Encoder-Test.cmd to
   measure the graphics chip against libx264.
 
-## Session 17, Step 2, improvement 12 — "Audio only" mode: feasibility only, NOT built (2026-11-30)
+## Session 17, Step 2, improvement 12 — "Audio only" mode (2026-11-30)
+
+### Part A — feasibility (first answer: not possible without an SDK change)
 
 **Answer: playing with the screen off is possible on the phone, but not the way the spec asks without
 an SDK change.** Following the session rule, nothing was built and the SDK was not changed. No app code
@@ -783,4 +785,47 @@ detached player (and back), behind `FeatureFlags.AUDIO_ONLY` (OFF until Phone Da
   `LightVideoPlayer.kt:189-200`; switching the picture off would be a one-line SDK addition). The screen
   stays on (battery), so it stops if the screen turns off or the power button is pressed.
 
-- **Gradle build + unit tests: PASSED** (no code changed; `logs\session17-build.log`).
+- **Gradle build + unit tests: PASSED** (Part A, no code changed; `logs\session17-build.log`).
+
+### Part B — Jordan chose A: SDK change + Audio only built (switch OFF until Phone Day)
+
+- **SDK commit "SDK: let detached audio play the sound of a video file"** (`sdk/client/.../audio/`):
+  `LightAudioService` switches off video and image tracks (`soundOnly()`, so the picture is never decoded),
+  `setHandleAudioBecomingNoisy(true)`, `WAKE_MODE_LOCAL` when the tool declares WAKE_LOCK, and tapping the
+  media notification opens the tool; the detached `LightAudioPlayer` uses the application context and releases
+  its handle if the service disconnects. Service/wake/notification parts are the same as Listen's SDK.
+  New SDK test `soundOnlySwitchesOffPicturesAndKeepsSound`.
+- **`lighttool.toml`:** `capabilities = ["detached-audio"]` and `android.permission.WAKE_LOCK` (both on the
+  plugin's allow-list). Checked in the built manifest: WAKE_LOCK, FOREGROUND_SERVICE(+_MEDIA_PLAYBACK),
+  `LightAudioService`. Id/label unchanged (`com.jordan.watch` / Watch).
+- **`FeatureFlags.AUDIO_ONLY = false`.** Off = no button, no setting, the normal player (the fallback).
+- **App:** `AudioOnlyMode.kt` — `AudioOnlySound` wraps the one detached player: opens the file, waits for its
+  length, then seeks to the same second (an earlier seek would land at 0), same speed; if it can't open in
+  10 s, errors, or the service goes away, the player returns to the picture, paused. `AudioOnlyPage`: dark page
+  with title, "1:10:05 of 2:19:00", seek bar, skip back / play-pause / skip forward (the Skip setting), Speed
+  − / +, Sleep (tap steps Off → 15/30/45/60 → end), "Show picture", and a line saying the sound keeps playing
+  with the screen off. Nothing on it keeps the screen on.
+  `PlayerScreen`: "Audio only" in the bottom row; play/pause, skips, seek, speed, headset keys and the sleep
+  timer act on whichever player is in charge; in Audio only saving + sleep run once a second in a coroutine
+  scope not tied to the page (every 10 s while playing, at once on pause/seek/skip/speed, on leaving);
+  `onAppPause` (screen off) only saves; leaving the player stops the sound; at the end of the file it is marked
+  watched ("Sleep: end" finishes there; Play starts it again; no Next up in Audio only). "Show picture"
+  hands back position, speed and play state. Setting "Audio only": only when I press it / YouTube videos
+  start in it / everything does (`WatchSettings.audioOnlyStart`, old settings.json reads as "only when pressed").
+- **Logic + tests:** `logic/AudioOnly.kt` (start rule, handoff position, end check, time line, sleep steps,
+  setting words) with `AudioOnlyTest` (5 tests).
+- **Build:** `.\gradlew.bat :tool:testDebugUnitTest :tool:assembleDebug` **PASSED** (134 tests, 0 failures;
+  `logs\session17-build.log`). Lint: 0 errors, the same 5 old warnings. No PC script changed.
+- **`HOW TO USE.txt`:** new "AUDIO ONLY IN THE PLAYER" section (what it is, off until Phone Day, steps).
+- Phone not touched.
+
+**Phone Day check (Audio only):**
+1. In `tool\src\main\kotlin\com\jordan\watch\FeatureFlags.kt` set `AUDIO_ONLY = true`, rebuild, install.
+2. Start a movie at, say, 10:00. Tap "Audio only": the sound goes on from the same second, the dark page shows.
+3. Press the power button. Wait 2 minutes: the sound still plays. Volume buttons change it.
+4. Unplug the headphones (or turn Bluetooth off): it pauses. Plug in, wake the screen, press play.
+5. Set Sleep to 15 min, screen off: it stops after 15 min. Wake: the time is saved (Continue Watching).
+6. Tap "Show picture": video at the same second and speed. Back out, reopen: resumes there (5 s back).
+7. Check whether a media notification appears and whether tapping it opens Watch.
+8. Battery/heat: 30 min of Audio only with the screen off should be about as light as Listen.
+If all pass, leave `AUDIO_ONLY = true` and note it here; if the sound stops with the screen off, set it back to false.

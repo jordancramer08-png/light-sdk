@@ -275,3 +275,34 @@ TO TRY TO FIX ERROR 43 (you do this yourself; nothing is installed for you)
      processors for Windows 11, so AMD/Dell may not make a fixed driver.)
   6. Double-click scripts\Watch-Encoder-Test.cmd. If it says "Works", Watch-
      Phone-Sync uses the graphics chip from now on, by itself.
+
+
+-------------------------------------------------------------------------
+AUDIO ONLY IN THE PLAYER (added 30 November 2026, NOT switched on yet)
+-------------------------------------------------------------------------
+
+What it is:
+  A button in the Watch player that plays just the SOUND of a movie,
+  episode or YouTube video, so you can turn the phone's screen off and
+  keep listening (like Listen does with music). The picture is not
+  decoded, which saves battery. Your place, speed and watched marks are
+  saved the same way as when you watch.
+
+Today it is switched OFF and hidden. It is tested for the first time on
+Phone Day. Until then the player works exactly as before.
+
+How it will work once it is switched on:
+  1. Start a movie. Tap the screen to show the buttons.
+  2. Tap "Audio only" (bottom row). The screen turns dark and shows the
+     title, the time, a bar to move through it, back / play-pause /
+     forward, Speed - and +, and the Sleep button (tap it to step through
+     15, 30, 45, 60 minutes, "end", and off).
+  3. Press the phone's power button. The sound keeps playing. The volume
+     buttons still work. Unplugging headphones pauses it.
+  4. Turn the screen on again: Watch is still on the dark page.
+  5. Tap "Show picture" to go back to the video at the same second.
+  Settings has a new "Audio only" choice: only when you press the button
+  (normal), YouTube videos start in Audio only, or everything does.
+
+It may also put a small "now playing" control in the phone's notification
+area while it plays. That is Android's own media control, not a message.

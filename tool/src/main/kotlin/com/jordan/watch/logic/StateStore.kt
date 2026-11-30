@@ -44,6 +44,8 @@ data class WatchSettings(
     val channelSpeeds: Map<String, Float> = emptyMap(),
     /** "RELEASE" or "STORY" ([CollectionOrder]): how collections are listed and what Next up plays. */
     val collectionOrder: String = CollectionOrder.RELEASE.name,
+    /** When the player opens in Audio only ([AudioOnly.NEVER], YOUTUBE or ALWAYS). */
+    val audioOnlyStart: String = AudioOnly.NEVER,
 ) {
     /** The saved collection order; anything unknown is release order. */
     val chosenCollectionOrder: CollectionOrder get() = CollectionOrder.fromSavedName(collectionOrder)

@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.jordan.watch.logic.AudioOnly
 import com.jordan.watch.logic.CollectionOrder
 import com.jordan.watch.logic.StorageMath
 import com.jordan.watch.storage.StorageUsage
@@ -71,6 +72,11 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : VolumeKeyScreen<Unit
                 }
                 ChoiceSection("Collection order", CollectionOrder.entries, s.chosenCollectionOrder, ::orderName) { o ->
                     save { it.copy(collectionOrder = o.name) }
+                }
+                if (FeatureFlags.AUDIO_ONLY) {
+                    ChoiceSection("Audio only", AudioOnly.starts, s.audioOnlyStart.takeIf { it in AudioOnly.starts } ?: AudioOnly.NEVER, AudioOnly::startName) { a ->
+                        save { it.copy(audioOnlyStart = a) }
+                    }
                 }
                 SectionHeading("Storage")
                 LightText(text = usage ?: "Measuring...", variant = LightTextVariant.Detail)

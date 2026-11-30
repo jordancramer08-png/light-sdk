@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import com.jordan.watch.logic.Aspect
+import com.jordan.watch.logic.AudioOnly
 import com.jordan.watch.logic.AspectMode
 import com.jordan.watch.logic.Chapter
 import com.jordan.watch.logic.Chapters
@@ -72,7 +73,11 @@ import com.thelightphone.sdk.ui.designVerticalPxToDp
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 import com.thelightphone.sdk.video.DefaultLightVideo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
@@ -99,8 +104,10 @@ data class SidecarTrack(val name: String, val cues: List<Cue>)
  * (picture, controls and touches) 90 degrees without stopping it. Position and speed are
  * saved every 10 s while playing and at once on pause, seek, speed change and leaving.
  * The panels (speed, audio, subtitles, sleep, details) are in PlayerPanels.kt.
+ * Audio only (behind [FeatureFlags.AUDIO_ONLY]) hands the sound to [AudioOnlySound] and shows
+ * the page in AudioOnlyMode.kt; the controls below act on whichever one is playing.
  */
-class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : VolumeKeyScreen<Unit>(sealedActivity) {
+class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: String) : VolumeKeyScreen<Unit>(sealedActivity) {
 
     internal val player = DefaultLightVideo(sealedActivity).newPlayer()
     internal val playback = WatchLibrary.repositories.playback
@@ -129,21 +136,34 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
     /** The chapters of the YouTube video now open (empty for movies and episodes). */
     private var chapters by mutableStateOf<List<Chapter>>(emptyList())
 
+    /** The sound player while in Audio only, else null (the picture player is in charge). */
+    private var sound by mutableStateOf<AudioOnlySound?>(null)
+    /** Saving and the sleep timer in Audio only; not tied to the page, so it runs with the screen off. */
+    private val audioScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var audioTicker: Job? = null
+    private var audioEndHandled = false
+
     override fun willShow() {
         if (started) return
         started = true
         val s = settings.settings.value
         turns = PlayerMath.startTurns(s.startIn, s.lastOrientation, FeatureFlags.ROTATED_PLAYER)
         loadAspect()
-        openCurrent()
+        openCurrent(startInAudio = AudioOnly.startsInAudio(s.audioOnlyStart, isYouTube(), FeatureFlags.AUDIO_ONLY))
     }
 
-    override fun willHide() = saveAndPause()
+    override fun willHide() {
+        leaveAudioOnly(resumePicture = false)
+        saveAndPause()
+    }
 
-    override fun onAppPause() = saveAndPause()
+    /** The screen turning off pauses the picture, but Audio only keeps playing (it is saved). */
+    override fun onAppPause() = if (sound != null) save() else saveAndPause()
 
     override fun onScreenDestroy() {
+        leaveAudioOnly(resumePicture = false)
         save()
+        audioScope.cancel()
         player.release()
     }
 
@@ -151,7 +171,7 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         when (keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> togglePlay()
-            KeyEvent.KEYCODE_MEDIA_PLAY -> player.play()
+            KeyEvent.KEYCODE_MEDIA_PLAY -> playActive()
             KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> saveAndPause()
             KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> skipBy(1)
             KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_REWIND -> skipBy(-1)
@@ -162,6 +182,10 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
 
     @Composable
     override fun Content() {
+        sound?.let {
+            AudioOnlyPage(it)
+            return
+        }
         val error by player.error.collectAsState()
         if (cantPlay || error != null) {
             ThemedScreen {
@@ -459,6 +483,9 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
                 lockHintShown = true
                 lastTouchMs = System.currentTimeMillis()
             }
+            if (FeatureFlags.AUDIO_ONLY) {
+                PlayerTextButton("Audio only") { enterAudioOnly(player.positionMs.value, player.isPlaying.value) }
+            }
         }
     }
 
@@ -526,8 +553,8 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
         if (wantsNext) nextUpStartedAt = System.currentTimeMillis()
     }
 
-    /** Opens [id]'s file at its saved place. Anything wrong shows "Can't play this file". */
-    private fun openCurrent() {
+    /** Opens [id]'s file at its saved place (in Audio only if asked). Anything wrong shows "Can't play this file". */
+    private fun openCurrent(startInAudio: Boolean = false) {
         val found = videoFile()
         if (found == null || !found.first.isFile) {
             cantPlay = true
@@ -542,12 +569,82 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
             player.setSpeed(Speed.snap(saved?.speed ?: firstPlaySpeed()))
             player.setSource(file, start)
             player.selectSubtitleTrack(null)
-            player.play()
+            if (!startInAudio) player.play()
         } catch (e: Exception) {
             cantPlay = true
             return
         }
         loadSidecars(file)
+        if (startInAudio) enterAudioOnly(start, autoPlay = true, speed = Speed.snap(saved?.speed ?: firstPlaySpeed()))
+    }
+
+    private fun isYouTube() = WatchLibrary.state.value.library.video(id) != null
+
+    /**
+     * Switches to Audio only at [startMs]: the picture player pauses and the sound player takes
+     * over at the same second and speed. If it can't start, the picture stays (paused).
+     */
+    internal fun enterAudioOnly(startMs: Long, autoPlay: Boolean, speed: Float = player.speed.value) {
+        if (!FeatureFlags.AUDIO_ONLY || sound != null || cantPlay) return
+        val file = videoFile()?.first ?: return
+        save()
+        player.pause()
+        nextUpStartedAt = null
+        panel = PlayerPanel.NONE
+        locked = false
+        val opened = runCatching {
+            AudioOnlySound(sealedActivity, file, titleText(), startMs, speed, autoPlay, onLost = { leaveAudioOnly(resumePicture = false) })
+        }.getOrNull() ?: return
+        audioEndHandled = false
+        sound = opened
+        audioTicker = audioScope.launch { tickAudio(opened) }
+    }
+
+    /**
+     * Back to the picture at the second the sound reached, at the same speed (playing again if
+     * [resumePicture] and the sound was playing). Does nothing outside Audio only.
+     */
+    internal fun leaveAudioOnly(resumePicture: Boolean) {
+        val current = sound ?: return
+        val position = AudioOnly.handoffPosition(current.currentMs(), current.durationMs.value)
+        val wasPlaying = current.isPlaying.value
+        save()
+        audioTicker?.cancel()
+        audioTicker = null
+        sound = null
+        current.stop()
+        player.setSpeed(current.speed.value)
+        player.seekTo(position)
+        if (resumePicture && wasPlaying) player.play()
+        poke()
+    }
+
+    /** Once a second in Audio only: the clock, the sleep timer, saving, and the end of the file. */
+    private suspend fun tickAudio(current: AudioOnlySound) {
+        var lastSave = System.currentTimeMillis()
+        var wasPlaying = false
+        while (true) {
+            delay(CLOCK_TICK_MS)
+            nowMs = System.currentTimeMillis()
+            if (SleepTimer.isDue(sleepEndsAt, nowMs)) sleepNow()
+            val playing = current.isPlaying.value
+            if ((playing && Resume.dueForSave(lastSave, nowMs)) || (wasPlaying && !playing)) {
+                save()
+                lastSave = nowMs
+            }
+            wasPlaying = playing
+            val atEnd = current.ready.value && AudioOnly.isAtEnd(current.positionMs.value, current.durationMs.value, playing)
+            if (atEnd && !audioEndHandled) onAudioEnded()
+            audioEndHandled = atEnd
+        }
+    }
+
+    /** The sound reached the end: marked watched, and "Sleep: end" is done. Play starts it again. */
+    private fun onAudioEnded() {
+        save()
+        val finished = id
+        WatchLibrary.inBackground { playback.markWatched(finished, System.currentTimeMillis()) }
+        if (sleepChoice == SleepTimer.END_OF_TITLE) setSleep(null)
     }
 
     private fun videoInfo() = WatchLibrary.state.value.library.video(id)?.second?.info
@@ -603,26 +700,50 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
     }
 
     internal fun togglePlay() {
-        if (player.isPlaying.value) saveAndPause() else player.play()
+        val current = sound
+        when {
+            current == null -> if (player.isPlaying.value) saveAndPause() else player.play()
+            current.isPlaying.value -> saveAndPause()
+            AudioOnly.isAtEnd(current.positionMs.value, current.durationMs.value, isPlaying = false) -> {
+                current.seekTo(0)
+                current.play()
+            }
+            else -> current.play()
+        }
+    }
+
+    private fun playActive() {
+        val current = sound
+        if (current != null) current.play() else player.play()
+    }
+
+    private fun positionNow() = sound?.currentMs() ?: player.positionMs.value
+
+    private fun durationNow() = sound?.durationMs?.value ?: player.durationMs.value
+
+    /** Seeks whichever player is playing, then saves. */
+    internal fun seekActive(ms: Long) {
+        val current = sound
+        if (current != null) current.seekTo(ms) else player.seekTo(ms)
+        save()
     }
 
     internal fun togglePanel(which: PlayerPanel) {
         panel = if (panel == which) PlayerPanel.NONE else which
     }
 
-    private fun skipBy(direction: Int) {
+    internal fun skipBy(direction: Int) {
         val seconds = PlayerMath.skipSeconds(settings.settings.value.skipSeconds)
-        player.seekTo(PlayerMath.skip(player.positionMs.value, direction * seconds * 1000L, player.durationMs.value))
-        save()
+        seekActive(PlayerMath.skip(positionNow(), direction * seconds * 1000L, durationNow()))
     }
 
     private fun skipAhead() {
-        player.seekTo(PlayerMath.skip(player.positionMs.value, PlayerMath.SKIP_AHEAD_MS, player.durationMs.value))
-        save()
+        seekActive(PlayerMath.skip(positionNow(), PlayerMath.SKIP_AHEAD_MS, durationNow()))
     }
 
     internal fun changeSpeed(speed: Float) {
-        player.setSpeed(Speed.snap(speed))
+        val current = sound
+        if (current != null) current.setSpeed(speed) else player.setSpeed(Speed.snap(speed))
         save()
     }
 
@@ -673,17 +794,20 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
 
     private fun saveAndPause() {
         save()
-        player.pause()
+        val current = sound
+        if (current != null) current.pause() else player.pause()
     }
 
-    /** Saves position and speed, once the player knows how long the file is. */
+    /** Saves position and speed of whichever player is playing, once it knows how long the file is. */
     private fun save() {
         if (!started || cantPlay) return
         val forId = id
-        val position = player.positionMs.value
-        val duration = player.durationMs.value
+        val current = sound
+        if (current != null && !current.ready.value) return
+        val position = positionNow()
+        val duration = durationNow()
         if (duration <= 0) return
-        val speed = Speed.snap(player.speed.value)
+        val speed = Speed.snap(current?.speed?.value ?: player.speed.value)
         WatchLibrary.inBackground { playback.savePosition(forId, position, duration, speed, System.currentTimeMillis()) }
     }
 
@@ -717,7 +841,7 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
         return null to null
     }
 
-    private fun titleText(forId: String = id): String {
+    internal fun titleText(forId: String = id): String {
         val library = WatchLibrary.state.value.library
         library.movie(forId)?.let { return it.movie.title }
         library.episode(forId)?.let { (show, e) -> return "${show.show.title} · S${e.episode.season} E${e.episode.episode} · ${e.episode.title}" }

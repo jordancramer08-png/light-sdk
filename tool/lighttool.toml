@@ -3,8 +3,10 @@ id = "com.jordan.watch"
 label = "Watch"
 versionCode = 1
 versionName = "0.1.0"
-permissions = ["android.permission.MANAGE_EXTERNAL_STORAGE"]
-capabilities = []
+# WAKE_LOCK keeps the sound playing with the screen off (Audio only).
+# "detached-audio" adds the SDK's background media service (Audio only; same as Listen).
+permissions = ["android.permission.MANAGE_EXTERNAL_STORAGE", "android.permission.WAKE_LOCK"]
+capabilities = ["detached-audio"]
 orientation = "portrait"
 # com.lightos = LightOS system host on real LP3 hardware (verified via `pm query-services`)
 serverPackage = "com.lightos"

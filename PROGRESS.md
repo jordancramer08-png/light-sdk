@@ -532,3 +532,40 @@ tool code BEFORE any build is installed.
   medium and still sends Watch-safe, one-pass subtitles for 3 tracks). Test-WatchSafe 53/53.
   Gradle build + unit tests pass (`logs/session12-build.log`).
 - **Open:** fix the AMD driver (error 43) and then benchmark h264_amf.
+
+## Session 13 part A — YouTube metadata step, PC side (2026-11-30)
+
+- **Why:** Jordan removed Watch from the phone on Oct 26 and wants a YouTube tab. Plan: (1) YouTube
+  section, (2) improvements, (3) Phone Day last. JDownloader is set up and tested with one real
+  download (`D:\Youtube\Ordinary Sausage\...`: mp4, `.txt` description, `.jpg`, `.English.srt` and
+  `.en_ASR.srt`, which are identical). Findings: the mp4's index is at the end (needs the faststart
+  copy the Watch-safe step already does), captions are auto-made with overlapping times,
+  descriptions may have no timestamps.
+- **New:** `scripts\WatchYouTube.ps1` (dot-sourced by `WatchCommon.ps1`): file-name parser (video ID,
+  channel, date, title, subtitle suffix), sidecar finder, description chapters, SRT/VTT reader and
+  tidier (overlaps cut, rolling repeats and same-words duplicates removed, hand-made beats auto),
+  yt-dlp lookup by video ID with cache in `private\youtube-cache\` (asks before `winget install
+  yt-dlp.yt-dlp`; `WATCH_YT_FAKE`, `WATCH_YT_LOOKUP=off`, `WATCH_YTDLP`, `WATCH_YT_CACHE`,
+  `WATCH_YOUTUBE` for testing), `Get-YouTubeInfo` (everything about one video + what is missing),
+  `New-YouTubeVideoJson` / `New-YouTubeChannelJson`, `Get-YouTubePhoneDir`.
+  `Assert-SafeTarget` now also protects `D:\Youtube`.
+- **New double-click files:** `scripts\Watch-YouTube-Check.cmd` (read-only report by channel; offers the
+  lookup) and `scripts\Watch-Run-Tests.cmd` (runs Test-YouTube, Test-WatchSafe, Test-LibraryTools -RulesOnly).
+- **Tests:** `scripts\tests\Test-YouTube.ps1` (81 checks: names, chapters, captions, lookup, cache,
+  json). The workspace could not run PowerShell, so Jordan ran `Watch-Run-Tests.cmd` on his PC:
+  first run found one bug (`Get-YtProp` used `.Contains` on a .NET dictionary), fixed; second run
+  **all passed** (YouTube + Watch-safe 53 + Library tools 79). Gradle build not run (no Kotlin changed).
+- **Step 1c (same session): Watch-Phone-Sync option 7, "Send YouTube videos".** Reads `D:\Youtube`
+  (`Get-YouTubeItems` in `WatchYouTube.ps1`), offers the yt-dlp lookup for missing details, lists every
+  video still missing a title, channel, upload date or picture and leaves it out of the menu, then
+  shows the rest grouped under channel headings (`Select-Titles` prints a heading when an item has a
+  `Group`; search, A, numbers work as before). Sending (`Send-YouTubeVideo` in `WatchCommon.ps1`):
+  Watch-safe check and fix through the same `Prepare-File` (JDownloader's mp4 only needs its index
+  moved to the front), then `thumb.jpg`, cleaned `video.en.srt`, `video.mp4`, and `video.json` last;
+  `channel.json` once per channel. Chapters are re-checked against the real length. Same 50 GB cap,
+  duplicate warning, and Remove list (`YouTube/...` folders; an empty channel folder is removed).
+  Tests: `Test-YouTube.ps1` (+5 chapter-length checks) and new `Test-YouTubeSync.ps1` (fake channels,
+  dry run: menu, send, resend, remove, source unchanged); both are in `Watch-Run-Tests.cmd`.
+  **Not run yet** (no PowerShell in the workspace): Jordan runs `Watch-Run-Tests.cmd`.
+- **Still to do:** 1d phone side (YouTube tab, channel screens, video detail, chapters on the seek
+  bar, default speed per channel, resume/watched, sort/filter/search), then Step 2 and Phone Day.

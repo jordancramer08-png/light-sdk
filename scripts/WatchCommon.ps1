@@ -45,6 +45,7 @@ $WorkDir  = Join-Path ([IO.Path]::GetTempPath()) "watch-$Stamp"
 $VideoExts   = @('.mp4', '.m4v', '.mkv', '.webm', '.mov', '.avi', '.wmv', '.mpg', '.mpeg', '.ts', '.flv')
 . (Join-Path $PSScriptRoot 'WatchSafe.ps1')     # the Watch-safe rules (CLAUDE.md section 8)
 . (Join-Path $PSScriptRoot 'LibraryRules.ps1')  # report, staging, smoke test, why-won't-it-play rules
+. (Join-Path $PSScriptRoot 'WatchYouTube.ps1')   # YouTube folder rules: names, chapters, subtitles, lookup
 # Picture encoder: 'fast' (libx264 veryfast, default) or 'medium' (the old path). Fast falls back
 # to medium by itself. WATCH_ENCODER=fast / medium forces one (Session 12).
 $Encoder = Get-EncoderChoice $env:WATCH_ENCODER
@@ -120,7 +121,7 @@ function Write-Utf8([string]$path, [string]$text) {
 # Every file this script writes goes through here: never inside the PC library.
 function Assert-SafeTarget([string]$path) {
     $full = [IO.Path]::GetFullPath($path)
-    foreach ($root in $SourceRoots) {
+    foreach ($root in (@($SourceRoots) + @($YouTubeRoot))) {
         $r = [IO.Path]::GetFullPath($root).TrimEnd('\') + '\'
         if ($full.StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) {
             throw "Refusing to write inside the PC library: $full"
@@ -480,7 +481,7 @@ function Get-TargetInfo {
     if ($DryRoot) {
         if (Test-Path -LiteralPath $DryRoot) {
             foreach ($f in (Get-ChildItem -LiteralPath $DryRoot -Recurse -File)) { $info.Used += $f.Length }
-            foreach ($top in @('Movies', 'TV')) {
+            foreach ($top in @('Movies', 'TV', 'YouTube')) {
                 $p = Join-Path $DryRoot $top
                 if (-not (Test-Path -LiteralPath $p)) { continue }
                 foreach ($a in (Get-ChildItem -LiteralPath $p -Directory)) {
@@ -496,7 +497,7 @@ function Get-TargetInfo {
     foreach ($l in $du.Out) { if ($l -match '^(\d+)\s') { $info.Used = [double]$Matches[1] * 1KB } }
     $df = Invoke-Phone 'df -k /sdcard'
     foreach ($l in $df.Out) { if ($l -match '^\S+\s+\d+\s+\d+\s+(\d+)\s') { $info.Free = [double]$Matches[1] * 1KB } }
-    $ls = Invoke-Phone "cd $PhoneRoot 2>/dev/null && find Movies TV -mindepth 2 -maxdepth 2 -type d 2>/dev/null"
+    $ls = Invoke-Phone "cd $PhoneRoot 2>/dev/null && find Movies TV YouTube -mindepth 2 -maxdepth 2 -type d 2>/dev/null"
     foreach ($l in $ls.Out) { if ($l.Trim()) { $info.Dirs[$l.Trim()] = $true } }
     return $info
 }
@@ -506,7 +507,7 @@ function Get-TargetInfo {
 function Get-TargetItems {
     $sizes = @{}
     if ($DryRoot) {
-        foreach ($top in @('Movies', 'TV')) {
+        foreach ($top in @('Movies', 'TV', 'YouTube')) {
             $p = Join-Path $DryRoot $top
             if (-not (Test-Path -LiteralPath $p)) { continue }
             foreach ($a in (Get-ChildItem -LiteralPath $p -Directory)) {
@@ -517,7 +518,7 @@ function Get-TargetItems {
             }
         }
     } else {
-        $du = Invoke-Phone "cd $PhoneRoot 2>/dev/null && find Movies TV -mindepth 2 -maxdepth 2 -type d -exec du -sk {} + 2>/dev/null"
+        $du = Invoke-Phone "cd $PhoneRoot 2>/dev/null && find Movies TV YouTube -mindepth 2 -maxdepth 2 -type d -exec du -sk {} + 2>/dev/null"
         foreach ($l in $du.Out) { if ($l -match '^(\d+)\s+(.+)$') { $sizes[$Matches[2].Trim()] = [double]$Matches[1] * 1KB } }
     }
     $items = New-Object System.Collections.Generic.List[object]
@@ -526,6 +527,8 @@ function Get-TargetItems {
         if ($parts[0] -eq 'Movies') {
             $label = $parts[2]
             if ($parts[1] -ne '_Singles') { $label = "$label  [$($parts[1])]" }
+        } elseif ($parts[0] -eq 'YouTube') {
+            $label = "$($parts[2])  [YouTube: $($parts[1])]"
         } else {
             $label = "$($parts[1]) - $($parts[2])  [TV]"
         }
@@ -1142,8 +1145,11 @@ function Select-Titles($items, $info, [string]$heading = 'Pick what goes to the 
         Write-Title $heading
         if ($filter) { Write-Note "  Search: '$filter'   (C clears it)" }
         if ($shown.Count -eq 0) { Write-Warn2 '  Nothing matches.' }
+        $lastGroup = $null
         for ($i = 0; $i -lt $shown.Count; $i++) {
             $it = $shown[$i]
+            $grp = Get-Prop $it 'Group'
+            if ($grp -and $grp -ne $lastGroup) { Write-Host ("  --- {0} ---" -f $grp) -ForegroundColor Cyan; $lastGroup = $grp }
             $mark = '[ ]'; $c = 'Gray'
             if ($it.Selected) { $mark = '[x]'; $c = 'Green' }
             $tag = ''; if ($it.OnPhone -and $useCap) { $tag = '  (on phone)'; if (-not $it.Selected) { $c = 'DarkGray' } }
@@ -1234,6 +1240,7 @@ function Send-Items($picked, $info) {
         try {
             if ($item.OnPhone) { Write-Note '  Replacing the copy that is there.'; Remove-Target $item.PhoneDir }
             if ($item.Kind -eq 'Movie') { $bytes = Send-Movie $item $usedNow }
+            elseif ($item.Kind -eq 'YouTube') { $bytes = Send-YouTubeVideo $item $usedNow $shows }
             else { $bytes = Send-Season $item $usedNow $shows }
             if ($bytes -gt 0) { $usedNow += $bytes; $sent++ ; Write-Good ("  Sent ({0})." -f (Format-Size $bytes)) }
         } catch {
@@ -1315,6 +1322,60 @@ function Send-Movie($item, [double]$usedNow) {
     Send-File $video.FullName $item.PhoneDir $videoName
     $json = New-MovieJson $item $prep.Result $videoName ([bool]$pics.Poster) $video.Length $meta ([bool]$pics.Backdrop)
     Send-Text $json $item.PhoneDir 'movie.json'
+    Remove-Item -LiteralPath $stage -Recurse -Force
+    return $total
+}
+
+# One YouTube video: made Watch-safe (the index moved to the front), then video.mp4, thumb.jpg,
+# the cleaned captions and, last, video.json. $channels remembers which channel.json went already.
+function Send-YouTubeVideo($item, [double]$usedNow, $channels) {
+    $info = $item.Info
+    $chanDir = $item.PhoneDir.Substring(0, $item.PhoneDir.LastIndexOf('/'))
+    if (-not $channels.ContainsKey("yt:$chanDir")) {
+        Send-Text (New-YouTubeChannelJson $info.Channel) $chanDir 'channel.json'
+        $channels["yt:$chanDir"] = $true
+    }
+    $stage = Join-Path $WorkDir 'stage'
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    [void](New-Item -ItemType Directory -Path $stage)
+    $prep = Prepare-File $item.Files[0] $stage 'video' $item.PhoneDir
+    $video = Get-Item -LiteralPath $prep.Path
+    $videoName = 'video.mp4'
+    $thumb = $null
+    if ($info.Thumbnail) {
+        $ext = [IO.Path]::GetExtension($info.Thumbnail).ToLowerInvariant()
+        if ($ext -eq '.jpg' -or $ext -eq '.jpeg') { $thumb = $info.Thumbnail }
+        else {
+            $conv = Join-Path $stage 'thumb-converted.jpg'
+            Invoke-FfmpegQuiet @('-hide_banner', '-loglevel', 'error', '-y', '-i', $info.Thumbnail, '-frames:v', '1', '-q:v', '3', $conv)
+            if (Test-NonEmpty $conv) { $thumb = $conv }
+        }
+    }
+    $thumbName = ''; if ($thumb) { $thumbName = 'thumb.jpg' }
+    # Captions: the cleaned files made from the .srt next to the video (or the ones inside it)
+    $subFiles = @(); $subLangs = @()
+    if (@($prep.Subs).Count -gt 0) {
+        $subFiles = @($prep.Subs)
+        $subLangs = @($subFiles | ForEach-Object { [pscustomobject]@{ Lang = (($_.Name -split '\.')[1]) } })
+    } else {
+        foreach ($s in @($info.Subs)) {
+            $sp = Join-Path $stage $s.Name
+            Write-Utf8 $sp $s.Text
+            $subFiles += Get-Item -LiteralPath $sp
+        }
+        $subLangs = @($info.Subs)
+    }
+    $subBytes = 0.0; foreach ($sf in $subFiles) { $subBytes += $sf.Length }
+    $picBytes = 0.0; if ($thumb) { $picBytes = (Get-Item -LiteralPath $thumb).Length }
+    $total = [double]$video.Length + $picBytes + $subBytes
+    Test-RealSize $total ($prep.Result.Estimate + $picBytes + $subBytes) $usedNow
+    Write-Host "  Sending $videoName ($(Format-Size $video.Length))..."
+    if ($thumb) { Send-File $thumb $item.PhoneDir 'thumb.jpg' }
+    foreach ($sf in $subFiles) { Send-File $sf.FullName $item.PhoneDir $sf.Name }
+    Send-File $video.FullName $item.PhoneDir $videoName
+    $final = Update-ChaptersForDuration $info $prep.Result.Duration
+    $json = New-YouTubeVideoJson $final $prep.Result $videoName $thumbName $video.Length $subLangs
+    Send-Text $json $item.PhoneDir 'video.json'
     Remove-Item -LiteralPath $stage -Recurse -Force
     return $total
 }

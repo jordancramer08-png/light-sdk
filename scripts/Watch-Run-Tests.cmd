@@ -1,0 +1,35 @@
+@echo off
+setlocal EnableExtensions
+title Watch - Run all PC script tests
+where powershell >nul 2>nul
+if errorlevel 1 (
+  echo Windows PowerShell was not found on this PC.
+  pause
+  exit /b 1
+)
+set FAILED=0
+echo.
+echo === YouTube tests ===
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-YouTube.ps1"
+if errorlevel 1 set FAILED=1
+echo.
+echo === YouTube send test (needs ffmpeg, about a minute) ===
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-YouTubeSync.ps1"
+if errorlevel 1 set FAILED=1
+echo.
+echo === Watch-safe rules tests ===
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-WatchSafe.ps1"
+if errorlevel 1 set FAILED=1
+echo.
+echo === Library tools tests (rules only) ===
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-LibraryTools.ps1" -RulesOnly
+if errorlevel 1 set FAILED=1
+echo.
+if "%FAILED%"=="1" (
+  echo SOME TESTS FAILED. Scroll up and look for lines starting with FAIL.
+) else (
+  echo ALL TESTS PASSED.
+)
+echo.
+pause
+endlocal

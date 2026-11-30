@@ -68,6 +68,13 @@ that loads titles, posters and details. The phone app itself is offline and uses
 /sdcard/Watch/.state/   positions.json watched.json watchlist.json settings.json last-sync.txt
 ```
 
+- **YouTube** (added after v1.0; phone side not built yet): 
+  `/sdcard/Watch/YouTube/<Channel>/channel.json` and
+  `/sdcard/Watch/YouTube/<Channel>/<YYYY-MM-DD - Title (ID)>/` holding `video.mp4`, `video.json`,
+  `thumb.jpg` and `video.en.srt` (more languages: `video.es.srt`; a second track of one language:
+  `video.en.2.srt`). Resume/watched/speed are keyed by the video's `id` (`yt/<videoId>`), as for
+  movies; the default speed per channel lives in `.state/settings.json`.
+
 - **File access:** `MANAGE_EXTERNAL_STORAGE` and plain `java.io.File`, exactly as Listen does
   (PC script grants it with `adb shell appops set com.jordan.watch MANAGE_EXTERNAL_STORAGE allow`).
   If access is missing, show a plain screen telling him to run `Watch-Phone-Sync.cmd`.
@@ -94,6 +101,13 @@ that loads titles, posters and details. The phone app itself is offline and uses
 If a json is missing or broken: fall back to the folder name `Title (Year)` and never crash.
 `collectionNumber` and `rating` may be null. Show/episode json carry title, overview, season,
 episode, runtime, air date, still image.
+
+`video.json` (YouTube, written by `scripts\WatchYouTube.ps1`): `{ "schema": 1, "id": "yt/<videoId>",
+"videoId", "title", "channel", "uploadDate": "YYYY-MM-DD", "description", "chapters":
+[{"startSec": 0, "title": "..."}], "durationSec", "width", "height", "videoCodec", "audioCodec",
+"thumb": "thumb.jpg" or null, "file": "video.mp4", "bytes", "subtitles": ["en"], "sentAt" }`.
+`channel.json`: `{ "schema": 1, "id": "yt-channel/<Channel>", "title": "<Channel>" }`. A missing or
+broken json falls back to the folder name `YYYY-MM-DD - Title (ID)`; never crash.
 
 ## 6. Library screens
 
@@ -199,7 +213,7 @@ it would do and stops. Phone handoff is proven: `adb push` to `/data/local/tmp`,
   `.state`, and an option that grants MANAGE_EXTERNAL_STORAGE.
 - **Ask before installing software.** ffmpeg is needed on the PC:
   `winget install Gyan.FFmpeg` after Jordan says yes. Prefer PowerShell + ffmpeg only.
-- **Nothing in any source folder (`D:\Movies`, `D:\Marvel Entertainment`, `D:\TV`) is ever changed.** All work happens on copies in
+- **Nothing in any source folder (`D:\Movies`, `D:\Marvel Entertainment`, `D:\TV`, `D:\Youtube`) is ever changed.** All work happens on copies in
   `%TEMP%\watch-*`, deleted at the end.
 - **Source folders (scan all; skip any that don't exist):** `D:\Movies`, `D:\Marvel Entertainment`,
   `D:\TV`. Keep the list in one place in the script so another folder is easy to add.
@@ -216,6 +230,15 @@ it would do and stops. Phone handoff is proven: `adb push` to `/data/local/tmp`,
     before assuming a layout. Expect many AVI and MKV files, so the library check and
     conversion step matter most here; show a running time estimate for big sends.
   - Mixed sources can hold the same title twice: warn, don't send both.
+- **`D:\Youtube` (JDownloader's folder, read only):** `<Channel>\<Channel> - <YYYY-MM-DD> - <Title> (<VideoID>).mp4`
+  with sidecars of the same name: `.txt` (description), `.jpg` (picture), `.English.srt` / `.en_ASR.srt`.
+  The rules are in `scripts\WatchYouTube.ps1` (tests: `scripts\tests\Test-YouTube.ps1`). Chapters:
+  YouTube's own list when it was looked up, else timestamps in the description (starts at 0:00, at
+  least 3, at least 10 s apart). Captions become clean sidecar `.srt` files (a hand-made track beats
+  an auto-made one; the same words twice = one file). A video missing title, channel, upload date or
+  picture is looked up by video ID with yt-dlp (details only, **ask before installing it**), kept in
+  `private\youtube-cache\<id>.json`; sync lists what is still missing before sending.
+  Watch-Phone-Sync option 7 sends them (menu grouped by channel; the 50 GB cap and Remove apply).
 - TV naming expected on the PC: `D:\TV\<Show>\Season 01\<Show> - S01E01 - <Title>.mp4`.
   Create `D:\TV` with a short README.txt explaining this if it doesn't exist.
 - Test mode (no phone): `WATCH_DRY_RUN=<folder>` writes the finished layout there and sends

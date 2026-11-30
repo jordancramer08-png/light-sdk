@@ -61,6 +61,8 @@ function Show-WhatItDoes {
     Write-Host '    5. Grant: lets Watch read its files on the phone.'
     Write-Host "    6. Pre-convert: converts picked titles into $StageRoot on this PC"
     Write-Host '       (works without the phone), so a later send is just a copy.'
+    Write-Host "    7. YouTube: lists the videos in $YouTubeRoot by channel, you pick, and they go"
+    Write-Host '       to /sdcard/Watch/YouTube with their pictures, captions and chapters.'
     Write-Host '  The source folders are never changed.'
 }
 
@@ -80,6 +82,7 @@ function Read-MainChoice {
     Write-Host '  4  Restore saved places from a backup'
     Write-Host '  5  Let Watch read its files (grant file access)'
     Write-Host '  6  Pre-convert titles on this PC now, send later (good overnight)'
+    Write-Host '  7  Send YouTube videos to the phone (from D:\Youtube, by channel)'
     Write-Host '  Q  Quit'
     $a = Read-Host '  Choose'
     if ($null -eq $a) { return 'Q' }
@@ -87,12 +90,18 @@ function Read-MainChoice {
 }
 
 #--- 1. Send ---------------------------------------------------------------
-function Invoke-Send {
+function Invoke-Send([switch]$YouTube) {
     if (-not (Initialize-Ffmpeg 'Watch-Phone-Sync.cmd')) { return }
-    Ensure-TvFolder
-    Write-Step "Reading $($SourceRoots -join ', ') (read only)"
-    $items = @(Get-Library)
-    Write-Host "  Found $(@($items | Where-Object Kind -eq 'Movie').Count) movies and $(@($items | Where-Object Kind -eq 'Season').Count) TV seasons."
+    if ($YouTube) {
+        Write-Step "Reading $YouTubeRoot (read only)"
+        $items = @(Get-YouTubeItems)
+        Write-Host "  Found $($items.Count) YouTube video(s) that can be sent."
+    } else {
+        Ensure-TvFolder
+        Write-Step "Reading $($SourceRoots -join ', ') (read only)"
+        $items = @(Get-Library)
+        Write-Host "  Found $(@($items | Where-Object Kind -eq 'Movie').Count) movies and $(@($items | Where-Object Kind -eq 'Season').Count) TV seasons."
+    }
     if ($items.Count -eq 0) { Write-Warn2 '  Nothing to send.'; return }
 
     Write-Step 'Looking at what is already there'
@@ -123,8 +132,10 @@ function Invoke-Send {
     }
     if (-not (Read-YesNo "  Send $($picked.Count) title(s) now?")) { Write-Host '  Nothing was changed.'; return }
 
-    Write-Step 'TMDB (posters and details)'
-    Initialize-Tmdb
+    if (-not $YouTube) {
+        Write-Step 'TMDB (posters and details)'
+        Initialize-Tmdb
+    }
     $sent = Send-Items $picked $info
     Write-LastSync
     if (-not $DryRoot) { [void](Invoke-Phone ("rm -rf " + (Q $PhoneTmp))) }
@@ -247,12 +258,12 @@ function Remove-EmptyParent([string]$rel) {
         $p = Join-Path $DryRoot $parent
         if (-not (Test-Path -LiteralPath $p)) { return }
         $left = @(Get-ChildItem -LiteralPath $p -Directory)
-        if ($rel.StartsWith('TV/')) { $empty = ($left.Count -eq 0) } else { $empty = (@(Get-ChildItem -LiteralPath $p -Force).Count -eq 0) }
+        if ($rel.StartsWith('TV/') -or $rel.StartsWith('YouTube/')) { $empty = ($left.Count -eq 0) } else { $empty = (@(Get-ChildItem -LiteralPath $p -Force).Count -eq 0) }
         if ($empty) { Remove-Item -LiteralPath $p -Recurse -Force }
         return
     }
     $pp = Q "$PhoneRoot/$parent"
-    if ($rel.StartsWith('TV/')) {
+    if ($rel.StartsWith('TV/') -or $rel.StartsWith('YouTube/')) {
         [void](Invoke-Phone "if [ -z ""`$(find $pp -mindepth 1 -maxdepth 1 -type d)"" ]; then rm -rf $pp; fi")
     } else {
         [void](Invoke-Phone "rmdir $pp 2>/dev/null")
@@ -395,6 +406,7 @@ function Main {
             '4' { Invoke-Restore }
             '5' { Write-Step 'Granting file access'; Invoke-Grant }
             '6' { Invoke-Stage }
+            '7' { Invoke-Send -YouTube }
             'Q' { return }
         }
     }

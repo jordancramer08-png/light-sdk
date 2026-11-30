@@ -17,7 +17,10 @@ object FeatureFlags {
     /**
      * "Audio only" in the player: the sound keeps playing with the screen off, through the SDK's
      * background audio player (picture not decoded). Off = the button and its setting are
-     * hidden and the normal player is used. Turn on after Phone Day confirms it.
+     * hidden and the normal player is used.
+     * Confirmed on the phone on 2026-11-30: the sound continues from the same second, keeps
+     * playing with the screen off for about 30 s, and Show picture returns to the same second.
+     * Headphone-unplug pause and the other checks are still to be seen in normal use.
      */
-    const val AUDIO_ONLY = false
+    const val AUDIO_ONLY = true
 }

@@ -328,7 +328,7 @@ TO TRY TO FIX ERROR 43 (you do this yourself; nothing is installed for you)
 
 
 -------------------------------------------------------------------------
-AUDIO ONLY IN THE PLAYER (added 30 November 2026, NOT switched on yet)
+AUDIO ONLY IN THE PLAYER (switched ON since Phone Day, 30 November 2026)
 -------------------------------------------------------------------------
 
 What it is:
@@ -338,10 +338,20 @@ What it is:
   decoded, which saves battery. Your place, speed and watched marks are
   saved the same way as when you watch.
 
-Today it is switched OFF and hidden. It is tested for the first time on
-Phone Day. Until then the player works exactly as before.
+It is now switched ON (in the build installed on Phone Day).
+Confirmed on the phone on 30 November 2026 (Iron Man):
+  - Pressing "Audio only" keeps the sound going from the same second.
+  - With the screen off (power button) the sound kept playing (tested
+    for about 30 seconds).
+  - "Show picture" goes back to the video at the same second.
 
-How it will work once it is switched on:
+Watch for these in normal use:
+  - Unplugging headphones (or turning Bluetooth headphones off) should
+    PAUSE the sound. Not checked yet.
+  - If the sound ever stops by itself while the screen is off, tell
+    Claude (say how long it played and what you were watching).
+
+How it works:
   1. Start a movie. Tap the screen to show the buttons.
   2. Tap "Audio only" (bottom row). The screen turns dark and shows the
      title, the time, a bar to move through it, back / play-pause /

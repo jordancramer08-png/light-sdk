@@ -591,6 +591,7 @@ tool code BEFORE any build is installed.
     (writes `logs\session13-build.log`).
   - Things only Phone Day can check: the "YouTube" label fits the tab bar next to "Collections";
     chapter ticks line up with the seek bar; wide thumbnails look right in list rows.
+    → Results: see "Session 21 - Phone Day (2026-11-30)".
 - **Build and tests for 1d: PASSED** (BUILD SUCCESSFUL, 20 YouTube tests, 0 failures; log in logs\session13-build.log).
 - **Still to do:** Step 2 improvements, then Phone Day.
 
@@ -619,6 +620,7 @@ tool code BEFORE any build is installed.
   All five PC test scripts pass: Remove-watched 23, YouTube 92, YouTube send 25, Watch-safe 53,
   Library tools (rules) 79.
 - Phone not touched this session. Option 8 against the real phone is checked on Phone Day.
+  → Results: see "Session 21 - Phone Day (2026-11-30)".
 - **Gradle build + unit tests: PASSED** (BUILD SUCCESSFUL; no Kotlin changed; `logs\session14-build.log`).
 
 ## Session 15, Step 2, improvement 8 — Marvel in release and story order (2026-11-30)
@@ -667,6 +669,7 @@ tool code BEFORE any build is installed.
   `logs\session15-build.log`).
 - **Phone Day checks:** the Order button and season rows on the Collections page; Up next from a film into
   a season; a Marvel title sent before this session needs re-sending to get its story number.
+  → Results: see "Session 21 - Phone Day (2026-11-30)".
 
 ## Session 16, Step 2, improvement 10 — Faster conversions: hardware encoder with safe fallback (2026-11-30)
 
@@ -829,6 +832,7 @@ detached player (and back), behind `FeatureFlags.AUDIO_ONLY` (OFF until Phone Da
 7. Check whether a media notification appears and whether tapping it opens Watch.
 8. Battery/heat: 30 min of Audio only with the screen off should be about as light as Listen.
 If all pass, leave `AUDIO_ONLY = true` and note it here; if the sound stops with the screen off, set it back to false.
+→ Results: see "Session 21 - Phone Day (2026-11-30)".
 
 ## Session 18 — Audio only check-up (2026-11-30)
 
@@ -860,6 +864,7 @@ against Jordan's list. Nothing in the app changed this session.
 
 If all pass, leave `AUDIO_ONLY = true` and write it here. If the sound stops when the screen
 goes off, set it back to `false` (the normal player is unchanged).
+→ Results: see "Session 21 - Phone Day (2026-11-30)".
 
 ## Session 19 — YouTube videos saved by hand (2026-11-30)
 
@@ -943,3 +948,55 @@ goes off, set it back to `false` (the normal player is unchanged).
   fail to find `Get-FileHash` (PowerShell 7's module path is inherited). Double-clicking
   `Watch-Run-Tests.cmd` in File Explorer is not affected.
 - **HOW TO USE.txt:** "Which folder a title comes from" under Watch-Phone-Sync.
+
+## Session 21 - Phone Day (2026-11-30)
+
+Jordan did Phone Day; this session only records the results (phone not touched by Claude). The
+only code change is the comment above `AUDIO_ONLY` in `FeatureFlags.kt`.
+
+**Installed:**
+- `releases\Watch-0.1.0-2026-11-30.apk`, built with Rebuild App.cmd, same signing key as before,
+  installed with Install on Phone.cmd, phone restarted, file access granted with Watch-Phone-Sync
+  option 5.
+- Built with `FeatureFlags.AUDIO_ONLY = true` (now committed as true).
+- After the install and the grant Jordan opened Watch: "everything looks great".
+
+**Sent with Watch-Phone-Sync:**
+- 3 Marvel films: Iron Man (2008), The Incredible Hulk (2008), Iron Man 2 (2010). Sent untouched
+  (already Watch-safe), with TMDB posters/details and story numbers.
+- 3 YouTube videos (A bit of Everything, Nerdstalgic, DESTINY FOREVER from Prime's Theater) were
+  already on the phone; nothing re-sent.
+- Agatha All Along S1, WandaVision and one normal movie: not confirmed whether they were sent.
+
+**Checks:**
+- Collections > Marvel Cinematic Universe: the Order button swaps the films (release vs story
+  order) - confirmed on phone.
+- Audio only: pressing it in Iron Man keeps the sound going from the same second - confirmed on phone.
+- Audio only: screen off (power button), sound kept playing for about 30 seconds - confirmed on phone.
+- Audio only: Show picture returns to the video at the same second - confirmed on phone.
+- Sound stops when headphones are unplugged - not checked on the phone.
+- Sleep timer in Audio only - not checked on the phone.
+- Media notification - not checked on the phone.
+- Battery/heat - not checked on the phone.
+- 2 minutes with the screen off - not checked on the phone.
+- Chapter ticks line up with the seek bar - not checked on the phone.
+- YouTube tab label fits - not checked on the phone.
+- Wide thumbnails - not checked on the phone.
+- Channel speed - not checked on the phone.
+- Season rows - not checked on the phone.
+- Up next into the next film - not checked on the phone.
+- Option 8 (Remove watched) on the real phone - not checked on the phone.
+- Rotating the player - not checked on the phone.
+- Resume after leaving - not checked on the phone.
+
+**Decision:** `AUDIO_ONLY` stays true. Headphone-unplug pause and the other checks are to be seen
+in normal use (HOW TO USE.txt tells Jordan what to watch for).
+
+**Open notes:**
+- 4 MCU titles are not placed in `scripts\marvel-orders.txt` (on no timeline list): X-Men '97 S1
+  and S2, Marvel Zombies S1, Your Friendly Neighborhood Spider-Man S1.
+- DESTINY FOREVER (`cR1lEhVnTL8`): upload date, description and chapters are still not confirmed.
+- The YouTube login cookies in JDownloader have expired.
+
+**Build:** `.\gradlew.bat :tool:testDebugUnitTest :tool:assembleDebug` PASSED (134 tests, 0 failures;
+`logs\session21-build.log`). No APK copied into `releases\`.

@@ -166,6 +166,33 @@ Check 'fallback: medium only, failed = fail' ((Get-FallbackStep $true 'bad' 0 1)
 Check 'speed file: old (no preset) = medium' ((Get-SpeedPreset ([pscustomobject]@{ secPerSec1080 = 2.96 })) -eq 'medium')
 Check 'speed file: preset read'            ((Get-SpeedPreset ([pscustomobject]@{ secPerSec1080 = 1; preset = 'veryfast' })) -eq 'veryfast')
 
+#--- Session 16: hardware encoder with libx264 fallback ---------------------
+Check 'hw setting: blank = auto'           ((Get-HwEncoderChoice '') -eq 'auto')
+Check 'hw setting: OFF / no / 0 = off'     ((Get-HwEncoderChoice ' OFF ') -eq 'off' -and (Get-HwEncoderChoice 'no') -eq 'off' -and (Get-HwEncoderChoice '0') -eq 'off')
+Check 'hw setting: unknown word = auto'    ((Get-HwEncoderChoice 'yes') -eq 'auto')
+Check 'plan: hardware ready = amf, veryfast, medium' ((@(Get-EncoderPlan 'fast' $true) -join ',') -eq 'h264_amf,veryfast,medium')
+Check 'plan: hardware not ready = as before' ((@(Get-EncoderPlan 'fast' $false) -join ',') -eq 'veryfast,medium')
+Check 'plan: forced medium never uses hardware' ((@(Get-EncoderPlan 'medium' $true) -join ',') -eq 'medium')
+Check 'fallback: hardware failed = next (3 steps)' ((Get-FallbackStep $false 'code 1' 0 3) -eq 'next')
+Check 'fallback: veryfast after hardware ok = done' ((Get-FallbackStep $true '' 1 3) -eq 'done')
+Check 'fallback: all three failed = fail'  ((Get-FallbackStep $false 'x' 2 3) -eq 'fail')
+$hwO = Get-HwVideoArgs 0; $hwS = Get-HwVideoArgs 1850
+function ArgAfter($a, $name) { $i = [array]::IndexOf($a, $name); if ($i -ge 0) { return $a[$i + 1] }; return $null }
+Check 'hw args: h264_amf, High, level 4.1, 8-bit 4:2:0' ((ArgAfter $hwO '-c:v') -eq 'h264_amf' -and (ArgAfter $hwO '-profile:v') -eq 'high' -and (ArgAfter $hwO '-level:v') -eq '4.1' -and (ArgAfter $hwO '-pix_fmt') -eq 'nv12')
+Check 'hw args: Original = constant quality'  ((ArgAfter $hwO '-rc') -eq 'cqp' -and -not (ArgAfter $hwO '-b:v'))
+Check 'hw args: 720p = bitrate + 1.5x peak'   ((ArgAfter $hwS '-b:v') -eq '1850k' -and (ArgAfter $hwS '-maxrate') -eq '2775k')
+Check 'hw size: 1080p 6000 kbit/s ok'      ($null -eq (Get-HwSizeRefusal 6000 1920 1080 0))
+Check 'hw size: 1080p 12000 kbit/s refused' ((Get-HwSizeRefusal 12000 1920 1080 0) -match 'more than 2 times')
+Check 'hw size: 720p small at 3000 ok'     ($null -eq (Get-HwSizeRefusal 3000 1280 720 1850))
+Check 'hw size: 720p small at 4000 refused' ([bool](Get-HwSizeRefusal 4000 1280 720 1850))
+Check 'hw size: tiny picture uses the floor' ($null -eq (Get-HwSizeRefusal 1100 320 240 0))
+Check 'hw size: unknown bitrate = no refusal' ($null -eq (Get-HwSizeRefusal 0 1920 1080 0))
+Check 'hw why: error 43 named'             ((Get-HwProbeReason 'AMFQueryVersion failed with error 1' @(0, 43)) -match 'error 43')
+Check 'hw why: AMF driver silent'          ((Get-HwProbeReason '[AMF] AMFQueryVersion failed with error 1' @(0)) -match 'AMD graphics driver')
+Check 'hw why: encoder missing'            ((Get-HwProbeReason 'Unknown encoder ''h264_amf''' @()) -match 'no h264_amf')
+Check 'hw why: other error, first line'    ((Get-HwProbeReason "`nboom here`nmore" @()) -match 'boom here')
+Check 'labels: plain words'                ((Get-EncoderLabel 'h264_amf') -match 'graphics chip' -and (Get-EncoderLabel 'veryfast') -match 'processor')
+
 #===========================================================================
 #  End to end, on synthetic files (needs ffmpeg)
 #===========================================================================
@@ -185,7 +212,7 @@ if ($RulesOnly -or -not $ffmpeg) {
     $base = Join-Path ([IO.Path]::GetTempPath()) "wtest-11b-$PID"
     $src = Join-Path $base 'src'; $dry = Join-Path $base 'dry'; $stageDir = Join-Path $base 'staging'; $rep = Join-Path $base 'report'
     $old = @{}
-    foreach ($n in 'WATCH_SOURCES', 'WATCH_DRY_RUN', 'WATCH_STAGING', 'WATCH_REPORT_DIR', 'WATCH_PROBE_CACHE', 'WATCH_ENCODE_SPEED', 'WATCH_BACKUP_DIR', 'WATCH_ENCODER', 'WATCH_TEST_BREAK_FAST') { $old[$n] = [Environment]::GetEnvironmentVariable($n) }
+    foreach ($n in 'WATCH_SOURCES', 'WATCH_DRY_RUN', 'WATCH_STAGING', 'WATCH_REPORT_DIR', 'WATCH_PROBE_CACHE', 'WATCH_ENCODE_SPEED', 'WATCH_BACKUP_DIR', 'WATCH_ENCODER', 'WATCH_TEST_BREAK_FAST', 'WATCH_HW_ENCODER', 'WATCH_TEST_HW') { $old[$n] = [Environment]::GetEnvironmentVariable($n) }
     try {
         Write-Host 'Making synthetic videos (about a minute)...'
         $movies = Join-Path $src 'Movies'; $marvel = Join-Path $src 'Marvel Entertainment'
@@ -210,6 +237,7 @@ if ($RulesOnly -or -not $ffmpeg) {
         $before = Get-Snapshot
 
         $env:WATCH_SOURCES = "$movies;$marvel"
+        $env:WATCH_HW_ENCODER = 'off'   # same results on a PC whose graphics chip works (Session 16 tests turn it on)
         $env:WATCH_REPORT_DIR = $rep
         $env:WATCH_PROBE_CACHE = Join-Path $base 'probe-cache.tsv'
         $env:WATCH_ENCODE_SPEED = '2.0'

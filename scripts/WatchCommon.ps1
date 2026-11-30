@@ -50,6 +50,10 @@ $VideoExts   = @('.mp4', '.m4v', '.mkv', '.webm', '.mov', '.avi', '.wmv', '.mpg'
 # Picture encoder: 'fast' (libx264 veryfast, default) or 'medium' (the old path). Fast falls back
 # to medium by itself. WATCH_ENCODER=fast / medium forces one (Session 12).
 $Encoder = Get-EncoderChoice $env:WATCH_ENCODER
+# Graphics-chip (hardware) encoder: 'auto' (tried first when its 1-second test works, libx264
+# as the fallback) or 'off'. WATCH_HW_ENCODER=off turns it off (Session 16).
+$HwEncoder = Get-HwEncoderChoice $env:WATCH_HW_ENCODER
+$script:HwReady = $null; $script:HwWhy = $null; $script:EncoderSaid = $false; $script:LastPreset = $null
 # Bitrates for the smaller qualities (picture + sound, kbit/s)
 $Qualities = @{
     'Original' = $null
@@ -706,8 +710,77 @@ function Write-CheckResult($r, [string]$name) {
     foreach ($n in $r.Notes)    { Write-Note "    Note: $n" }
 }
 
+# libx264 picture settings. $preset = 'veryfast' or 'medium'; $targetKbps = 0 for Original (CRF 20).
+function Get-X264Args([string]$preset, [int]$targetKbps) {
+    # Test hook: makes the fast try fail like a real ffmpeg error, so the fallback can be tested
+    $use = $preset; if ($env:WATCH_TEST_BREAK_FAST -and $preset -ne 'medium') { $use = 'no-such-preset' }
+    $a = @('-c:v', 'libx264', '-preset', $use, '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-level:v', '4.1')
+    if ($targetKbps -gt 0) {
+        return $a + @('-b:v', "${targetKbps}k", '-maxrate', "$([int]($targetKbps * 1.5))k", '-bufsize', "$($targetKbps * 2)k")
+    }
+    return $a + @('-crf', '20')
+}
+
+# Test hook WATCH_TEST_HW: lets the tests run the hardware step on a PC without one.
+#   ok     = a stand-in (libx264 ultrafast) makes a good file
+#   fail   = ffmpeg errors out          unsafe = the file is 4:4:4 (fails the Watch-safe check)
+#   big    = the file is far too big (fails the size check)
+#   missing = the 1-second test says no hardware encoder
+# Without the hook the real hardware settings are returned unchanged.
+function Get-HwTestArgs([string[]]$real) {
+    switch ("$env:WATCH_TEST_HW") {
+        'ok'     { return @('-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-level:v', '4.1', '-crf', '23') }
+        'fail'   { return @('-c:v', 'no-such-encoder') }
+        'unsafe' { return @('-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv444p', '-profile:v', 'high444', '-crf', '23') }
+        'big'    { return @('-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-level:v', '4.1', '-b:v', '4000k', '-minrate', '4000k', '-maxrate', '4000k', '-bufsize', '4000k', '-x264-params', 'nal-hrd=cbr:filler=1') }
+    }
+    return $real
+}
+
+# Does the graphics chip's encoder work on this PC? A 1-second test encode, run once per run.
+# Sets $script:HwWhy (plain words) when it doesn't. $false when WATCH_HW_ENCODER=off.
+function Test-HwEncoder {
+    if ($null -ne $script:HwReady) { return $script:HwReady }
+    $script:HwReady = $false; $script:HwWhy = $null
+    if ($HwEncoder -eq 'off') { $script:HwWhy = 'it is turned off (WATCH_HW_ENCODER=off)'; return $false }
+    if ($env:WATCH_TEST_HW) {
+        $script:HwReady = ($env:WATCH_TEST_HW -ne 'missing')
+        if (-not $script:HwReady) { $script:HwWhy = Get-HwProbeReason 'Unknown encoder' @() }
+        return $script:HwReady
+    }
+    $a = @('-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24', '-t', '1') +
+        (Get-HwVideoArgs 0) + @('-f', 'null', 'NUL')
+    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $err = (& $script:Ffmpeg @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; $code = $LASTEXITCODE }
+    finally { $ErrorActionPreference = $old }
+    if ($code -eq 0) { $script:HwReady = $true; return $true }
+    $codes = @()
+    try { $codes = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { [int]$_.ConfigManagerErrorCode }) } catch {}
+    $script:HwWhy = Get-HwProbeReason $err $codes
+    return $false
+}
+
+# Says once per run which picture converter is used, in plain words.
+function Write-EncoderChoice([string[]]$plan) {
+    if ($script:EncoderSaid) { return }
+    $script:EncoderSaid = $true
+    Write-Note "  Picture converter: $(Get-EncoderLabel $plan[0])."
+    if ($plan[0] -eq $HwEncoderName) { Write-Note '  (If it fails or its file is not Watch-safe, the processor takes over by itself.)' }
+    elseif ($Encoder -eq 'fast' -and $script:HwWhy) { Write-Note "  The graphics chip's encoder is not used: $($script:HwWhy)." }
+}
+
+# Size check of a hardware-made file (see Get-HwSizeRefusal). Returns a reason, or $null.
+function Get-HwFileRefusal([string]$path, [int]$targetKbps) {
+    $p = Get-Probe $path
+    $v = @((Split-Streams $p).Videos) | Select-Object -First 1
+    if (-not $v) { return $null }
+    $kbps = 0.0; $br = Get-Prop $v 'bit_rate'
+    if ($br) { $kbps = [double]$br / 1000 }
+    return Get-HwSizeRefusal $kbps ([int](Get-Prop $v 'width')) ([int](Get-Prop $v 'height')) $targetKbps
+}
+
 # Runs ffmpeg for one file. Writes a Watch-safe MP4 into $outDir (always a temp folder). Returns its path.
-# $preset = libx264 preset for a picture re-encode ('veryfast' or 'medium').
+# $preset = the picture encoder step: 'veryfast' / 'medium' (libx264) or $HwEncoderName (hardware).
 function Invoke-Fix($r, [string]$quality, [string]$outDir, [string]$baseName, [string]$preset = 'medium') {
     Assert-SafeTarget $outDir
     if (-not (Test-Path -LiteralPath $outDir)) { [void](New-Item -ItemType Directory -Path $outDir -Force) }
@@ -720,15 +793,9 @@ function Invoke-Fix($r, [string]$quality, [string]$outDir, [string]$baseName, [s
     if ($r.EncodeVideo) {
         $h = $r.MaxHeight; $w = [int]([math]::Round($h * 16 / 9 / 2) * 2)
         $a += @('-vf', "scale='min($w,iw)':'min($h,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2")
-        # Test hook: makes the fast try fail like a real ffmpeg error, so the fallback can be tested
-        $use = $preset; if ($env:WATCH_TEST_BREAK_FAST -and $preset -ne 'medium') { $use = 'no-such-preset' }
-        $a += @('-c:v', 'libx264', '-preset', $use, '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-level:v', '4.1')
-        if ($r.Shrink) {
-            $q = $Qualities[$quality]
-            $a += @('-b:v', "$($q.VideoK)k", '-maxrate', "$([int]($q.VideoK * 1.5))k", '-bufsize', "$($q.VideoK * 2)k")
-        } else {
-            $a += @('-crf', '20')
-        }
+        $k = 0; if ($r.Shrink) { $k = $Qualities[$quality].VideoK }
+        if ($preset -eq $HwEncoderName) { $a += @(Get-HwTestArgs (Get-HwVideoArgs $k)) }
+        else { $a += @(Get-X264Args $preset $k) }
     } else {
         $a += @('-c:v', 'copy')
     }
@@ -751,24 +818,38 @@ function Invoke-Fix($r, [string]$quality, [string]$outDir, [string]$baseName, [s
     return $out
 }
 
-# Invoke-Fix with the chosen encoder ($Encoder). A picture re-encode tries the fast preset first;
-# if ffmpeg fails or the result is not Watch-safe it tries again with medium (the old path).
-# Sets $script:LastPreset (for the speed estimate). Returns the finished file's path.
+# Invoke-Fix with the chosen encoder ($Encoder). A picture re-encode tries the graphics chip
+# first when its test worked (Session 16), then libx264 veryfast, then medium (the old path):
+# the next one runs when ffmpeg fails or the file is not Watch-safe (or, from the hardware,
+# clearly too big). Sets $script:LastPreset (for the speed estimate). Returns the file's path.
 function Invoke-FixWithFallback($r, [string]$quality, [string]$outDir, [string]$baseName) {
     $script:LastPreset = $null
     if (-not $r.EncodeVideo) { return (Invoke-Fix $r $quality $outDir $baseName) }
-    $plan = @(Get-EncoderPlan $Encoder)
+    $hw = $false; if ($Encoder -eq 'fast') { $hw = Test-HwEncoder }
+    $plan = @(Get-EncoderPlan $Encoder $hw)
+    Write-EncoderChoice $plan
+    $k = 0; if ($r.Shrink) { $k = $Qualities[$quality].VideoK }
     for ($i = 0; $i -lt $plan.Count; $i++) {
         $out = $null; $why = $null
         try { $out = Invoke-Fix $r $quality $outDir $baseName $plan[$i] }
         catch { $why = "$_" }
         if ($out) { $why = Get-WatchSafeRefusal $out $r }
+        if ($out -and -not $why -and $plan[$i] -eq $HwEncoderName) { $why = Get-HwFileRefusal $out $k }
         $step = Get-FallbackStep ([bool]$out) $why $i $plan.Count
-        if ($step -eq 'done') { $script:LastPreset = $plan[$i]; return $out }
+        if ($step -eq 'done') {
+            $script:LastPreset = $plan[$i]
+            if ($i -gt 0 -or $plan[$i] -eq $HwEncoderName) { Write-Note "  Converted with $(Get-EncoderLabel $plan[$i])." }
+            return $out
+        }
         if ($out -and (Test-Path -LiteralPath $out)) { Remove-Item -LiteralPath $out -Force }
         if ($step -eq 'fail') { throw "ffmpeg could not make $($r.Path) Watch-safe ($why)" }
-        Write-Warn2 "  The fast converter didn't work ($why)."
-        Write-Warn2 "  Trying again with the slower, proven setting ($($plan[$i + 1]))..."
+        if ($plan[$i] -eq $HwEncoderName) {
+            Write-Warn2 "  The hardware converter didn't work ($why)."
+            Write-Warn2 "  Trying again with $(Get-EncoderLabel $plan[$i + 1])..."
+        } else {
+            Write-Warn2 "  The fast converter didn't work ($why)."
+            Write-Warn2 "  Trying again with the slower, proven setting ($($plan[$i + 1]))..."
+        }
     }
 }
 

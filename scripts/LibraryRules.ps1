@@ -23,6 +23,8 @@ $DefaultSecPerSec1080 = 1.0   # until measured: seconds of work per second of 10
 # 'fast'   = libx264 veryfast CRF 20 (default; 2.8x quicker here, same look on the phone)
 # 'medium' = libx264 medium CRF 20 (the old path; also the automatic fallback)
 # Set WATCH_ENCODER=fast or WATCH_ENCODER=medium to force one.
+# With 'fast', the graphics chip's hardware encoder is tried first when it works (Session 16,
+# WATCH_HW_ENCODER, below).
 $EncoderPresets = @{ 'fast' = 'veryfast'; 'medium' = 'medium' }
 
 # The setting in plain form: 'fast' or 'medium'. Anything else (or blank) = 'fast'.
@@ -32,10 +34,81 @@ function Get-EncoderChoice([string]$setting) {
     return 'fast'
 }
 
-# x264 presets to try, in order. Fast falls back to medium; medium has no fallback.
-function Get-EncoderPlan([string]$choice) {
+# Encoders to try, in order. Fast falls back to medium; medium has no fallback.
+# $hwReady = the graphics chip's encoder passed its self-test (Session 16): it goes first,
+# and libx264 veryfast, then medium, are the automatic fallbacks. Medium never uses it.
+function Get-EncoderPlan([string]$choice, [bool]$hwReady = $false) {
     if ((Get-EncoderChoice $choice) -eq 'medium') { return @('medium') }
+    if ($hwReady) { return @($HwEncoderName, 'veryfast', 'medium') }
     return @('veryfast', 'medium')
+}
+
+#--- hardware encoder (Session 16) ------------------------------------------
+# 'auto' (default): before the first picture convert, a 1-second test tries the AMD graphics
+# chip's H.264 encoder (h264_amf). If it works it is used first; if it is missing, errors out,
+# or its file fails the Watch-safe check or the size check, libx264 does the job instead.
+# 'off': never try it. Set WATCH_HW_ENCODER=off to turn it off.
+$HwEncoderName = 'h264_amf'
+# A hardware copy whose picture needs more than this many times the libx264 estimate is
+# refused (hardware encoders save time by spending bits; this stops a much bigger file).
+$HwMaxSizeFactor = 2.0
+
+# The setting in plain form: 'auto' or 'off'. off / no / 0 / false / none (any case) = 'off'.
+function Get-HwEncoderChoice([string]$setting) {
+    $s = "$setting".Trim().ToLowerInvariant()
+    if ($s -in @('off', 'no', '0', 'false', 'none')) { return 'off' }
+    return 'auto'
+}
+
+# Plain name of an encoder step, for the screen and the log.
+function Get-EncoderLabel([string]$step) {
+    switch ($step) {
+        $HwEncoderName { return "the AMD graphics chip (hardware encoder $HwEncoderName)" }
+        'veryfast'     { return 'the processor (libx264 veryfast)' }
+        'medium'       { return 'the processor (libx264 medium, the slow proven setting)' }
+    }
+    return "ffmpeg ($step)"
+}
+
+# ffmpeg's picture settings for the hardware encoder. $targetKbps = 0 for Original (constant
+# quality, about like CRF 20), else the 1080p / 720p bitrate. Same limits as libx264:
+# High profile, level 4.1, 8-bit 4:2:0 (nv12 is 8-bit 4:2:0).
+function Get-HwVideoArgs([int]$targetKbps) {
+    $a = @('-c:v', $HwEncoderName, '-usage', 'transcoding', '-quality', 'quality',
+        '-profile:v', 'high', '-level:v', '4.1', '-pix_fmt', 'nv12')
+    if ($targetKbps -gt 0) {
+        $a += @('-rc', 'vbr_peak', '-b:v', "${targetKbps}k", '-maxrate', "$([int]($targetKbps * 1.5))k", '-bufsize', "$($targetKbps * 2)k")
+    } else {
+        $a += @('-rc', 'cqp', '-qp_i', '20', '-qp_p', '22')
+    }
+    return $a
+}
+
+# Is a hardware-made picture clearly bigger than libx264 would make it? Returns a reason, or $null.
+# $videoKbps = the picture track's bitrate in the finished file; $w x $h its size;
+# $targetKbps = the 1080p / 720p bitrate, or 0 for Original (then the CRF 20 estimate counts).
+function Get-HwSizeRefusal([double]$videoKbps, [int]$w, [int]$h, [int]$targetKbps) {
+    if ($videoKbps -le 0) { return $null }
+    $expect = [double]$targetKbps
+    if ($expect -le 0) { $expect = [math]::Max($MinVideoKbps, $CrfKbps1080 * ($w * $h) / (1920.0 * 1080.0)) }
+    $limit = $expect * $HwMaxSizeFactor
+    if ($videoKbps -le $limit) { return $null }
+    return ('the hardware copy is {0:N0} kbit/s, more than {1} times the {2:N0} kbit/s libx264 would use' -f $videoKbps, $HwMaxSizeFactor, $expect)
+}
+
+# Why the hardware encoder's 1-second test failed, in plain words. $errText = ffmpeg's error
+# output; $gpuErrors = Device Manager error codes of the graphics chips (43 = switched off).
+function Get-HwProbeReason([string]$errText, [int[]]$gpuErrors) {
+    if (@($gpuErrors) -contains 43) {
+        return 'Windows has switched the graphics chip off (Device Manager shows "error 43"), so its encoder cannot start'
+    }
+    if ($errText -match 'Unknown encoder|Encoder not found') { return "this ffmpeg has no $HwEncoderName encoder" }
+    if ($errText -match 'AMFQueryVersion|amfrt|hardware device context') {
+        return 'the AMD graphics driver did not answer (no AMD chip, or its driver is not working)'
+    }
+    $first = @("$errText" -split "`r?`n" | Where-Object { $_.Trim() }) | Select-Object -First 1
+    if ($first) { return "the hardware encoder did not start ($($first.Trim()))" }
+    return 'the hardware encoder did not start'
 }
 
 # After one try: 'done' (keep it), 'next' (try the next preset) or 'fail' (give up).

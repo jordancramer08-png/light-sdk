@@ -29,6 +29,10 @@ echo === Watch-safe rules tests ===
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-WatchSafe.ps1"
 if errorlevel 1 set FAILED=1
 echo.
+echo === Encoder test: graphics chip + libx264 fallback (needs ffmpeg, about 2 minutes) ===
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-Encoder.ps1"
+if errorlevel 1 set FAILED=1
+echo.
 echo === Library tools tests (rules only) ===
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-LibraryTools.ps1" -RulesOnly
 if errorlevel 1 set FAILED=1

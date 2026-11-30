@@ -667,3 +667,61 @@ tool code BEFORE any build is installed.
   `logs\session15-build.log`).
 - **Phone Day checks:** the Order button and season rows on the Collections page; Up next from a film into
   a season; a Marvel title sent before this session needs re-sending to get its story number.
+
+## Session 16, Step 2, improvement 10 — Faster conversions: hardware encoder with safe fallback (2026-11-30)
+
+- **This PC (read-only checks):** Dell Inspiron 5575, BIOS 1.6.0, Ryzen 3 2200U (2 cores / 4 threads).
+  Graphics: AMD Radeon Vega 3, driver **31.0.21924.61** (oem0.inf, dated 2025-12-11; installed 2026-10-22,
+  so not the 31.0.21925.1001 Session 12 saw). Device Manager: **error 43, CM_PROB_FAILED_POST_START —
+  "Windows has stopped this device because it has reported problems."** It means the driver loaded but the
+  chip failed its start-up check, so Windows switched it off; nothing on the PC can use it (no video
+  encoding, decoding, Vulkan or Direct3D on it). ffmpeg 9.0 (gyan.dev).
+- **Hardware encoders tried** (5 s 1080p clip made by ffmpeg in %TEMP%\watch-hwtest), all failed:
+  | Encoder | Error | Meaning |
+  |---|---|---|
+  | h264_amf (AMD) | `AMFQueryVersion failed with error 1` / `Failed to create hardware device context (AMF)` | AMD runtime can't reach the chip (error 43) |
+  | h264_mf (Windows, hardware) | picks `AMDh264Encoder`, then `Function not implemented` | the same AMD chip, switched off |
+  | h264_d3d12va | `Device creation failed: -22` | no working Direct3D 12 GPU |
+  | h264_vulkan | `VK_ERROR_INCOMPATIBLE_DRIVER` | no working Vulkan GPU |
+  | h264_nvenc | `Cannot load nvcuda.dll` | no NVIDIA card |
+  | h264_qsv | `Error creating a MFX session: -9` | no Intel graphics |
+  | h264_vaapi | `Failed to initialise VAAPI connection` | Linux only |
+- **Software speed (re-measured, 60 s clips in %TEMP%):** the software path is already as fast as it safely
+  gets: libx264 veryfast CRF 20 (Session 12), all threads (x264's own choice; `-threads 4` was slower in
+  Session 12), sound and picture in one ffmpeg pass, sound-only fixes copy the picture.
+  | Clip | veryfast CRF 20 (today) | medium CRF 20 (old) |
+  |---|---|---|
+  | Doctor Strange (2016), 1080p H.264, 60 s cut | 76.0 s = 0.79x real time, 52.1 MB, SSIM 0.9257 | 191.6 s = 0.31x, 52.3 MB, 0.9252 |
+  | ffmpeg test picture 1080p, 60 s | 40.3 s = 1.49x, 46.1 MB, SSIM 0.9810 | 88.5 s = 0.68x, 50.7 MB, 0.9812 |
+  veryfast is 2.2–2.5x faster than medium with the same size and quality. This grainy film is harder than
+  Session 12's clip (1.42x), so expect 0.8x–1.4x real time for real films.
+- **Added (works the day the chip works, nothing changes until then):** `WatchCommon.ps1` — before the
+  first picture convert of a run, `Test-HwEncoder` tries h264_amf for 1 second; when it works the plan is
+  h264_amf → libx264 veryfast → medium (`Get-EncoderPlan 'fast' $true`). The hardware file must pass the
+  same Watch-safe gate (`Get-WatchSafeRefusal`) plus a size check (`Get-HwSizeRefusal`: picture over 2x the
+  libx264 estimate = refused); ffmpeg errors, gate or size failures fall back to the processor by themselves.
+  Hardware settings (`Get-HwVideoArgs`): High profile, level 4.1, nv12 (8-bit 4:2:0); Original = constant
+  quality QP 20/22, 1080p/720p = the same bitrates with a 1.5x peak. `WATCH_HW_ENCODER=off` turns it off;
+  `WATCH_ENCODER=medium` never uses it. The window says which converter is used and why the chip isn't
+  ("Windows has switched the graphics chip off (Device Manager shows "error 43")..."). Speed estimates stay
+  libx264-based (a hardware-made file is not folded into `encode-speed.json`).
+- **New double-click file:** `scripts\Watch-Encoder-Test.cmd` (read only, ~2 min): the graphics chip +
+  driver + status in plain words, the 1-second hardware test, then a 20 s test picture with the processor
+  and (if it works) the chip: time, times faster, size, SSIM, Watch-safe; warns if the hardware file is
+  over 1.5x bigger or SSIM is over 0.01 lower. Saves `logs\encoder-test.txt`. Today: chip off (error 43);
+  processor 1.50x real time on the test picture.
+- **Hardware speed vs libx264: not measurable** — no hardware encoder runs on this PC. Run
+  Watch-Encoder-Test.cmd after the driver fix (steps in HOW TO USE.txt) to get the numbers.
+- **Tests:** new `scripts\tests\Test-Encoder.ps1` (15, end to end with WATCH_DRY_RUN; test hook
+  `WATCH_TEST_HW=ok|fail|unsafe|big|missing` stands in for the chip): hardware file used; ffmpeg error,
+  4:4:4 file and far-too-big file each fall back to veryfast and still send Watch-safe; missing chip = no
+  failed try; `WATCH_HW_ENCODER=off` and `WATCH_ENCODER=medium` never try it; the real 1-second test; the
+  encoder test script; source unchanged. Added to `Watch-Run-Tests.cmd`. Test-LibraryTools: +23 rule tests
+  (setting, plan, fallback with 3 steps, hardware args, size check, plain reasons); its end-to-end part sets
+  `WATCH_HW_ENCODER=off` so it gives the same result on a PC whose chip works.
+  All PC tests pass: YouTube 92, YouTube send 25, Collection order 53, Remove-watched 23, Watch-safe 53,
+  Encoder 15, Library tools 102 (rules) and 172 (full end to end).
+- **Gradle build + unit tests: PASSED** (BUILD SUCCESSFUL; no phone-app code changed; `logs\session16-build.log`).
+- Phone not touched. Source folders not changed (the benchmark read a 60 s copy into %TEMP%, since deleted).
+- **Open (Jordan):** try the error 43 fix steps in HOW TO USE.txt, then run Watch-Encoder-Test.cmd to
+  measure the graphics chip against libx264.

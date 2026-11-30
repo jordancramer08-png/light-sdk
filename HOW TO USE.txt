@@ -206,5 +206,72 @@ Watch-Smoke-Test.cmd
 The .ps1 files in scripts are the engines behind these. Don't run them
 directly. scripts\tests holds their tests.
 
-Known open issue: converting with the AMD graphics card fails (driver
-error 43), so conversions use the processor and are slower. That's fine.
+-------------------------------------------------------------------------
+FASTER CONVERTING (the "hardware encoder", added 30 November 2026)
+-------------------------------------------------------------------------
+
+What it is:
+  Converting a film means re-drawing every picture in the H.264 format the
+  phone plays. Normally the PC's processor does that (a program called
+  libx264). The PC's graphics chip (AMD Radeon Vega 3) has a small part
+  built just for this job, the "hardware encoder". When it works it is
+  usually several times faster.
+
+What Watch-Phone-Sync does now, by itself:
+  1. Before the first conversion it tries the graphics chip for 1 second.
+  2. If that works, the graphics chip converts. The finished file gets the
+     same check as always (plays on the phone, same length, right format)
+     and a size check. If the graphics chip fails, or its file fails a
+     check, the processor converts it instead. Nothing extra to do.
+  3. If the graphics chip doesn't work, the processor converts, as before.
+  The window says which one it uses, for example:
+     Picture converter: the processor (libx264 veryfast).
+     The graphics chip's encoder is not used: Windows has switched the
+     graphics chip off (Device Manager shows "error 43") ...
+
+TODAY (30 November 2026) the graphics chip does NOT work on this PC:
+  Windows has switched it off with "error 43" (a driver problem). So all
+  converting uses the processor. That is safe, just slower. To fix it, see
+  "TO TRY TO FIX ERROR 43" below.
+
+To turn the graphics chip off (always use the processor):
+  1. Open the Start menu, type  environment  and click
+     "Edit environment variables for your account".
+  2. Under "User variables" click New...
+  3. Variable name:  WATCH_HW_ENCODER      Variable value:  off
+  4. Click OK, then OK. Close any open Watch windows and start again.
+  To turn it back on: same place, click WATCH_HW_ENCODER, click Delete, OK.
+
+scripts\Watch-Encoder-Test.cmd
+  What: a read-only check (about 2 minutes). Shows the graphics chip and
+        whether Windows has it switched on, tries its encoder, then converts
+        a 20-second test picture with the processor and (if it works) with
+        the graphics chip, and says how many times faster it is, how big the
+        file is, and whether the picture is clearly worse.
+        Saved as logs\encoder-test.txt. Touches no movie and no phone.
+  When: after trying the fix below.
+  Steps: double-click it, read the "Result" lines, press a key.
+
+TO TRY TO FIX ERROR 43 (you do this yourself; nothing is installed for you)
+  Do these in order and stop as soon as Device Manager no longer shows a
+  yellow warning on the graphics chip.
+  1. Shut down fully: click Start, then Power, HOLD the Shift key and click
+     "Shut down". Wait 30 seconds, then turn the PC on.
+  2. Check: right-click the Start button, click "Device Manager", click the
+     arrow next to "Display adapters". If "AMD Radeon(TM) Vega 3 Graphics"
+     has no yellow triangle, it worked: go to step 6.
+  3. Still yellow: right-click it, click "Disable device", Yes. Then
+     right-click it again, click "Enable device". Check again.
+  4. Still yellow: open www.dell.com/support in your browser, type your
+     model "Inspiron 5575" (or the Service Tag on the sticker under the
+     laptop), click "Drivers & Downloads", set Category to "Video", download
+     the "AMD Radeon ... Graphics Driver", double-click it, follow it, and
+     restart the PC.
+  5. Still yellow: open Settings, Windows Update, Advanced options,
+     Optional updates, Driver updates. Tick any AMD display driver there,
+     click "Download & install", restart.
+     If nothing helps, leave it: converting still works with the processor.
+     (Note: this laptop's Ryzen 3 2200U is not on Microsoft's list of
+     processors for Windows 11, so AMD/Dell may not make a fixed driver.)
+  6. Double-click scripts\Watch-Encoder-Test.cmd. If it says "Works", Watch-
+     Phone-Sync uses the graphics chip from now on, by itself.

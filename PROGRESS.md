@@ -725,3 +725,62 @@ tool code BEFORE any build is installed.
 - Phone not touched. Source folders not changed (the benchmark read a 60 s copy into %TEMP%, since deleted).
 - **Open (Jordan):** try the error 43 fix steps in HOW TO USE.txt, then run Watch-Encoder-Test.cmd to
   measure the graphics chip against libx264.
+
+## Session 17, Step 2, improvement 12 — "Audio only" mode: feasibility only, NOT built (2026-11-30)
+
+**Answer: playing with the screen off is possible on the phone, but not the way the spec asks without
+an SDK change.** Following the session rule, nothing was built and the SDK was not changed. No app code
+changed; the phone was not touched.
+
+**What a tool can and cannot do (read only: this repo's SDK + plugin + lint, and Listen's code):**
+- **(a) Keep playing with the screen off / in the background: YES, but only for the SDK's AUDIO player.**
+  `capabilities = ["detached-audio"]` in `lighttool.toml` is allowed (`plugin/.../LightToolMetadata.kt:193-208`);
+  it adds `LightAudioService`, a Media3 `MediaSessionService` running as a `mediaPlayback` foreground
+  service (`plugin/.../ManifestGenerator.kt:52-63`, `sdk/client/.../audio/LightAudioService.kt`). A tool
+  reaches it with `DefaultLightAudio(sealedActivity).newPlayer(usage, LightAudioPlayback.Detached)`
+  (`sdk/client/.../audio/LightAudio.kt:36-60`). Listen uses exactly this (`listen/tool/lighttool.toml`,
+  `listen/.../playback/PlaybackHub.kt:809`) and its NOTES confirm on the phone that playback keeps going
+  with the screen off. Watch's `LightVideoPlayer` cannot: it is an ExoPlayer owned by the screen
+  (`sdk/client/.../video/LightVideoPlayer.kt:79-81`), with no service, and `PlayerScreen.onAppPause()`
+  pauses it (`PlayerScreen.kt:143`). A tool can't start its own service: `android.app.*` imports and
+  `startService(` are blocked (`plugin/.../LightSdkPlugin.kt:82`, `:108`).
+- **(b) Media notification / lock-screen control: YES, automatically** with detached audio (Media3 posts
+  its standard media notification while playing). Tools can't shape it. Whether LightOS shows it at all:
+  unknown.
+- **(c) Wake lock / foreground service: only through the SDK.** `WAKE_LOCK` is an allowed permission
+  (`LightToolMetadata.kt:179`), but tool code can't take a lock itself (`getSystemService(` blocked,
+  `LightSdkPlugin.kt:111`). The foreground service comes only with `detached-audio`. **On this branch the
+  service sets no wake mode** (`LightAudioService.kt:35-36`); Listen's SDK copy adds
+  `setWakeMode(WAKE_MODE_LOCAL)` when the tool declares WAKE_LOCK.
+- **(d) Turning the screen off: NO** (no power-manager access). **Letting it time out: YES** — only the
+  video view keeps it on (`LightVideoPlayer.kt:232`), so a page without the video lets LightOS's normal
+  screen timeout (or the power button) turn it off.
+
+**What blocks the spec with today's Watch SDK (each needs an SDK change):**
+1. **"Video track switched off (cheap to play)":** the detached audio player has no track control, and with
+   no picture surface Media3 still DECODES the video into a hidden "placeholder surface"
+   (checked in media3-exoplayer 1.10.1: `MediaCodecVideoRenderer.hasSurfaceForCodec` →
+   `shouldUsePlaceholderSurface`). So a movie would decode its full 1080p picture with the screen off.
+2. **"Headphone disconnect pause keeps working":** the detached service on this branch never calls
+   `setHandleAudioBecomingNoisy(true)` (`LightAudioService.kt:35-36`; the video player does, `LightVideoPlayer.kt:89`).
+   A tool can't add it (no `BroadcastReceiver`).
+3. **Reliable playback with the CPU asleep:** no wake mode (point c).
+
+**Proposed SDK change (NOT made; needs Jordan's OK, then its own commit "SDK: let detached audio play the
+sound of a video file"):** in `sdk/client/.../audio/`: (1) the service's ExoPlayer gets
+`setHandleAudioBecomingNoisy(true)` and `WAKE_MODE_LOCAL` when the tool declares WAKE_LOCK (both copied
+from Listen's SDK); (2) the service disables the video track type (`setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)`),
+so only sound is decoded. App side then: `capabilities = ["detached-audio"]` + `WAKE_LOCK` in
+`lighttool.toml`, an "Audio only" button that hands the position + speed from the video player to the
+detached player (and back), behind `FeatureFlags.AUDIO_ONLY` (OFF until Phone Day).
+
+**Alternatives offered to Jordan:**
+- A. **Approve the SDK change above** and build Audio only next session (true screen-off playback).
+- B. **"Dark screen" mode, no SDK change:** the player keeps the screen on but shows a black page with
+  only small dim text (title, time, play/pause, skip, speed). Audio, saving, volume keys, headphone pause
+  and the sleep timer all keep working because it is still the normal player. The picture is still
+  decoded, just not shown (`LightVideoPlayer` can switch off only audio/subtitle tracks,
+  `LightVideoPlayer.kt:189-200`; switching the picture off would be a one-line SDK addition). The screen
+  stays on (battery), so it stops if the screen turns off or the power button is pressed.
+
+- **Gradle build + unit tests: PASSED** (no code changed; `logs\session17-build.log`).

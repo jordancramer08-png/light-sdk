@@ -1,12 +1,13 @@
 #===========================================================================
 #  Watch - YouTube Check (PC side, read only)
-#  Looks at every video in D:\Youtube (or WATCH_YOUTUBE=<folder>) and shows, by channel:
+#  Looks at every video in D:\Youtube (or WATCH_YOUTUBE=<folder>) and the videos saved by hand
+#  (Downloads\YTDown.com_YouTube_Media_<ID>_*.mp4, see WatchYouTube.ps1) and shows, by channel:
 #  how many videos, which have chapters, captions and a picture, and which are missing
 #  a title, channel, upload date or picture. Offers to look up what is missing on YouTube
 #  (details only, nothing is downloaded; asks before installing yt-dlp). The answers are
 #  kept in private\youtube-cache so each video is only ever looked up once.
 #
-#  Nothing in D:\Youtube is changed. Nothing is sent to the phone.
+#  Nothing in D:\Youtube or Downloads is changed. Nothing is sent to the phone.
 #===========================================================================
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
@@ -27,6 +28,31 @@ function Get-Infos($files, [bool]$online) {
     return $list.ToArray()
 }
 
+# Where a saved video's details and picture came from, and what is not confirmed
+function Show-SavedVideo($s) {
+    $blank = '(missing)'
+    $pic = switch ($s.ThumbnailSource) {
+        'lookup' { "YouTube's own picture (kept in private\youtube-cache)" }
+        'frame'  { 'a frame taken from the video' }
+        'file'   { 'the picture next to the video' }
+        default  { $blank }
+    }
+    $from = $s.DetailsFrom; if (-not $from) { $from = 'nowhere yet' }
+    $channel = $s.Channel; if (-not $channel) { $channel = $blank }
+    $title = $s.Title; if (-not $title) { $title = $blank }
+    $date = $s.Date; if (-not $date) { $date = $blank }
+    Write-Host ("  {0}" -f (Split-Path -Leaf $s.Path))
+    Write-Host ("    Video ID:     {0}" -f $s.Id)
+    Write-Host ("    Channel:      {0}" -f $channel)
+    Write-Host ("    Title:        {0}" -f $title)
+    Write-Host ("    Upload date:  {0}" -f $date)
+    Write-Host ("    Chapters:     {0} ({1})" -f @($s.Chapters).Count, $s.ChapterSource)
+    Write-Host ("    Picture:      {0}" -f $pic)
+    Write-Host ("    Details from: {0}" -f $from)
+    if (@($s.NotConfirmed).Count -gt 0) { Write-Warn2 ("    Not confirmed: {0}" -f (@($s.NotConfirmed) -join '; ')) }
+    if (@($s.Missing).Count -eq 0) { Write-Good '    Ready to send (Watch-Phone-Sync option 7).' }
+}
+
 function Show-Report($infos) {
     Write-Step 'By channel'
     foreach ($g in ($infos | Group-Object { if ($_.Channel) { $_.Channel } else { '(no channel)' } } | Sort-Object Name)) {
@@ -35,6 +61,11 @@ function Show-Report($infos) {
         $cc = @($v | Where-Object { @($_.Subs).Count -gt 0 }).Count
         $th = @($v | Where-Object { $_.Thumbnail }).Count
         Write-Host ("  {0}: {1} video(s), {2} with chapters, {3} with captions, {4} with a picture" -f $g.Name, $v.Count, $ch, $cc, $th)
+    }
+    $saved = @($infos | Where-Object { $_.Saved })
+    if ($saved.Count -gt 0) {
+        Write-Step 'Videos saved by hand (read only)'
+        foreach ($s in $saved) { Show-SavedVideo $s }
     }
     $bad = @($infos | Where-Object { @($_.Missing).Count -gt 0 })
     Write-Step 'Videos that cannot be sent yet'
@@ -49,12 +80,10 @@ function Main {
     $log = Start-WatchLog 'youtube-check'
     Write-Title 'Watch - YouTube Check (read only)'
     Write-Note "  Folder: $YouTubeRoot"
-    if (-not (Test-Path -LiteralPath $YouTubeRoot)) {
-        Write-Bad "  $YouTubeRoot does not exist yet. Download something with JDownloader first."
-        return
-    }
-    $files = @(Get-YouTubeVideoFiles $YouTubeRoot)
-    if ($files.Count -eq 0) { Write-Warn2 '  No videos in there yet.'; return }
+    foreach ($p in @($YouTubeSavedPlaces)) { Write-Note "  Saved by hand: $($p.Folder) (files named YTDown.com_YouTube_Media_<ID>_...mp4)" }
+    if (-not (Test-Path -LiteralPath $YouTubeRoot)) { Write-Warn2 "  $YouTubeRoot does not exist yet." }
+    $files = @(Get-AllYouTubeVideoFiles)
+    if ($files.Count -eq 0) { Write-Warn2 '  No videos yet. Download something with JDownloader first.'; return }
     Write-Host ("  {0} video file(s) found." -f $files.Count)
     Write-Step 'Reading names, descriptions, captions and saved lookups'
     $infos = @(Get-Infos $files $false)
@@ -75,7 +104,7 @@ function Main {
     }
     Show-Report $infos
     Write-Host ''
-    Write-Good "  Nothing in $YouTubeRoot was changed."
+    Write-Good "  Nothing in $(Get-YouTubePlacesText) was changed."
     Write-Note "  Log: $log"
 }
 

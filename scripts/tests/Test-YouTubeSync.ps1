@@ -24,7 +24,7 @@ if (-not $ffmpeg) { Write-Host '  (ffmpeg not found: YouTube send test skipped)'
 
 $base = Join-Path ([IO.Path]::GetTempPath()) "wtest-yt-$PID"
 $yt = Join-Path $base 'Youtube'; $dry = Join-Path $base 'dry'; $empty = Join-Path $base 'src'
-$names = 'WATCH_YOUTUBE', 'WATCH_DRY_RUN', 'WATCH_SOURCES', 'WATCH_YT_LOOKUP', 'WATCH_YT_CACHE', 'WATCH_PROBE_CACHE', 'WATCH_ENCODE_SPEED', 'WATCH_STAGING', 'WATCH_BACKUP_DIR'
+$names = 'WATCH_YOUTUBE', 'WATCH_YT_SAVED', 'WATCH_YT_DETAILS', 'WATCH_DRY_RUN', 'WATCH_SOURCES', 'WATCH_YT_LOOKUP', 'WATCH_YT_CACHE', 'WATCH_PROBE_CACHE', 'WATCH_ENCODE_SPEED', 'WATCH_STAGING', 'WATCH_BACKUP_DIR'
 $old = @{}; foreach ($n in $names) { $old[$n] = [Environment]::GetEnvironmentVariable($n) }
 try {
     Write-Host 'Making a fake YouTube folder (about 30 seconds)...'
@@ -48,6 +48,7 @@ try {
     $before = Get-Snapshot
 
     $env:WATCH_YOUTUBE = $yt; $env:WATCH_DRY_RUN = $dry; $env:WATCH_SOURCES = $empty
+    $env:WATCH_YT_SAVED = 'off'; $env:WATCH_YT_DETAILS = Join-Path $base 'details'   # never the real Downloads
     $env:WATCH_YT_LOOKUP = 'off'; $env:WATCH_YT_CACHE = Join-Path $base 'ytcache'
     $env:WATCH_PROBE_CACHE = Join-Path $base 'probe-cache.tsv'; $env:WATCH_ENCODE_SPEED = '2.0'
     $env:WATCH_STAGING = Join-Path $base 'staging'; $env:WATCH_BACKUP_DIR = Join-Path $base 'backups'

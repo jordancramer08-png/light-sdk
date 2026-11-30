@@ -860,3 +860,47 @@ against Jordan's list. Nothing in the app changed this session.
 
 If all pass, leave `AUDIO_ONLY = true` and write it here. If the sound stops when the screen
 goes off, set it back to `false` (the normal player is unchanged).
+
+## Session 19 — YouTube videos saved by hand (2026-11-30)
+
+- **Why:** JDownloader could not get `cR1lEhVnTL8` ("Video unavailable"), so Jordan saved it with
+  the YTDown.com website: one file in Downloads, no sidecar files, nothing in the name but the ID.
+- **Scripts (PC only; no phone-app code changed, so no Gradle build was needed):**
+  - `WatchYouTube.ps1`: `$YouTubeSavedPlaces` (one spot; today `%USERPROFILE%\Downloads` with the
+    rule `YTDown.com_YouTube_Media_<11-char ID>_*.mp4`, top level only), `Get-SavedYouTubeId`,
+    `Get-SavedYouTubeFiles`, `Get-AllYouTubeVideoFiles` (D:\Youtube + saved places),
+    `Read-YtDetails` (`private\youtube-details\<id>.json`: details found by hand, with
+    `notConfirmed` and `sources`), `New-YouTubeFrameThumbnail` (a frame a tenth of the way in;
+    ffmpeg only reads the video, the picture is made in %TEMP% and moved to
+    `private\youtube-cache\<id>.frame.jpg`). `Get-YouTubeInfo` now knows saved videos: details
+    from the lookup cache / yt-dlp first, then the details file; the Downloads folder is never
+    taken as the channel; picture = YouTube's (cache or download) else a frame. New fields
+    `Saved`, `DetailsFrom`, `NotConfirmed`; chapter source `details file`.
+  - `Get-YouTubeItems` (Watch-Phone-Sync option 7) and `Watch-YouTube-Check` read both places;
+    saved videos sit under their real channel. The Check report has a "Videos saved by hand"
+    section: ID, channel, title, date, chapters, picture source, details source, "Not confirmed".
+  - `Assert-SafeTarget` now also refuses to write inside the saved places. Sending is unchanged:
+    same `Prepare-File` Watch-safe check and fix on copies in %TEMP%, same 50 GB cap.
+  - Switches for tests: `WATCH_YT_SAVED` (folders, or `off`), `WATCH_YT_DETAILS`.
+- **The real video (`private\youtube-details\cR1lEhVnTL8.json`, git-ignored):**
+  - Title "DESTINY FOREVER | A Complete Retrospective - 5" and channel "Prime's Theater"
+    (@ThePrimeTheater): YouTube's own embed details (oEmbed) for the ID. Confirmed.
+  - Upload date 2026-11-28: **not confirmed** (a web search listed it as posted about two days
+    before 2026-11-30; the video page answers "Video unavailable").
+  - Description: **only the opening lines** were found (web search snippet).
+  - Chapters: **none found** (page unavailable; no chapters inside the file).
+  - Picture: YouTube's own thumbnail (1280x720) saved to `private\youtube-cache\cR1lEhVnTL8.jpg`.
+  - yt-dlp is not installed (CLAUDE.md: ask before installing), so the lookup could not run;
+    a later yt-dlp answer would win over the details file automatically.
+  - The file: 3 h 14 min, H.264 High 1080p yuv420p + AAC stereo, index already at the front,
+    so it should go to the phone untouched (the send still checks it).
+- **Watch-YouTube-Check on the real folders (read only):** 4 videos; the saved one shows under
+  "Prime's Theater", "Ready to send", with the three "Not confirmed" lines. Names, sizes and
+  times in D:\Youtube and Downloads were the same before and after.
+- **Tests:** new `scripts\tests\Test-YouTubeSaved.ps1` (34 checks: name rule, details file,
+  frame picture, lookup first, Check report, dry-run send through option 7 with the cap shown,
+  fake Downloads and D:\Youtube unchanged), added to `Watch-Run-Tests.cmd`. Test-YouTube and
+  Test-YouTubeSync now switch the saved places off so they never see the real Downloads.
+  All PC tests pass: YouTube 92, YouTubeSync 25, YouTubeSaved 34, CollectionOrder 53,
+  RemoveWatched 23, WatchSafe 53, Encoder 15, LibraryTools (rules) 102.
+- **HOW TO USE.txt:** "YouTube videos saved by hand" under Watch-Phone-Sync.

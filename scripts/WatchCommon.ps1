@@ -126,7 +126,7 @@ function Write-Utf8([string]$path, [string]$text) {
 # Every file this script writes goes through here: never inside the PC library.
 function Assert-SafeTarget([string]$path) {
     $full = [IO.Path]::GetFullPath($path)
-    foreach ($root in (@($SourceRoots) + @($YouTubeRoot))) {
+    foreach ($root in (@($SourceRoots) + @($YouTubeRoot) + @($YouTubeSavedPlaces | ForEach-Object { $_.Folder }))) {
         $r = [IO.Path]::GetFullPath($root).TrimEnd('\') + '\'
         if ($full.StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) {
             throw "Refusing to write inside the PC library: $full"

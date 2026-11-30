@@ -13,6 +13,8 @@ $env:WATCH_YT_CACHE = Join-Path $tmp 'cache'
 $env:WATCH_YOUTUBE = Join-Path $tmp 'Youtube'
 $env:WATCH_YT_LOOKUP = ''
 $env:WATCH_YT_FAKE = ''
+$env:WATCH_YT_SAVED = 'off'
+$env:WATCH_YT_DETAILS = Join-Path $tmp 'details'
 . (Join-Path $Scripts 'WatchYouTube.ps1')
 
 $script:Pass = 0; $script:Fail = 0
@@ -228,7 +230,7 @@ try {
     Check 'channel json'                 ($cj.schema -eq 1 -and $cj.title -eq 'Chan One' -and $cj.id -eq 'yt-channel/Chan One')
 }
 finally {
-    $env:WATCH_YT_FAKE = ''; $env:WATCH_YT_CACHE = ''; $env:WATCH_YOUTUBE = ''; $env:WATCH_YT_LOOKUP = ''
+    $env:WATCH_YT_FAKE = ''; $env:WATCH_YT_CACHE = ''; $env:WATCH_YOUTUBE = ''; $env:WATCH_YT_LOOKUP = ''; $env:WATCH_YT_SAVED = ''; $env:WATCH_YT_DETAILS = ''
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 

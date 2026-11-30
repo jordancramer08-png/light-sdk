@@ -61,7 +61,8 @@ function Show-WhatItDoes {
     Write-Host '    5. Grant: lets Watch read its files on the phone.'
     Write-Host "    6. Pre-convert: converts picked titles into $StageRoot on this PC"
     Write-Host '       (works without the phone), so a later send is just a copy.'
-    Write-Host "    7. YouTube: lists the videos in $YouTubeRoot by channel, you pick, and they go"
+    Write-Host "    7. YouTube: lists the videos in $YouTubeRoot (and the ones saved by hand in"
+    Write-Host '       Downloads) by channel, you pick, and they go'
     Write-Host '       to /sdcard/Watch/YouTube with their pictures, captions and chapters.'
     Write-Host '    8. Remove watched: lists everything on the phone you have finished and'
     Write-Host '       frees the space (keeps watched marks and positions).'
@@ -84,7 +85,7 @@ function Read-MainChoice {
     Write-Host '  4  Restore saved places from a backup'
     Write-Host '  5  Let Watch read its files (grant file access)'
     Write-Host '  6  Pre-convert titles on this PC now, send later (good overnight)'
-    Write-Host '  7  Send YouTube videos to the phone (from D:\Youtube, by channel)'
+    Write-Host '  7  Send YouTube videos to the phone (D:\Youtube + saved in Downloads, by channel)'
     Write-Host '  8  Remove everything I have already watched (frees space)'
     Write-Host '  Q  Quit'
     $a = Read-Host '  Choose'
@@ -96,7 +97,7 @@ function Read-MainChoice {
 function Invoke-Send([switch]$YouTube) {
     if (-not (Initialize-Ffmpeg 'Watch-Phone-Sync.cmd')) { return }
     if ($YouTube) {
-        Write-Step "Reading $YouTubeRoot (read only)"
+        Write-Step "Reading $(Get-YouTubePlacesText) (read only)"
         $items = @(Get-YouTubeItems)
         Write-Host "  Found $($items.Count) YouTube video(s) that can be sent."
     } else {

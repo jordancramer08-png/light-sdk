@@ -8,11 +8,19 @@
 #  on YouTube by video ID with yt-dlp (details only, nothing is downloaded; asks
 #  before installing it) and the answer is kept in private\youtube-cache\<id>.json.
 #
-#  Nothing here writes inside D:\Youtube. Most functions are pure (text in, text
-#  out) so scripts\tests\Test-YouTube.ps1 can check them without any files.
+#  Videos saved by hand (with a website, when JDownloader could not get them) are read
+#  from the places in $YouTubeSavedPlaces below, e.g. Downloads\YTDown.com_YouTube_Media_<ID>_*.mp4.
+#  They have no files next to them: their details come from the lookup, else from a
+#  details file found by hand (private\youtube-details\<id>.json), and their picture from
+#  YouTube, else from a frame of the video.
+#
+#  Nothing here writes inside D:\Youtube or a saved place. Most functions are pure (text in,
+#  text out) so scripts\tests\Test-YouTube.ps1 can check them without any files.
 #
 #  Switches (for testing):
 #    WATCH_YOUTUBE=<folder>   use another folder instead of D:\Youtube
+#    WATCH_YT_SAVED=<f1;f2>   use these folders as the saved places ("off" = none)
+#    WATCH_YT_DETAILS=<folder> read the details files from there
 #    WATCH_YT_CACHE=<folder>  keep the lookup answers somewhere else
 #    WATCH_YT_FAKE=<folder>   take lookups from <id>.json / <id>.jpg files there (no internet)
 #    WATCH_YT_LOOKUP=off      never look anything up
@@ -20,8 +28,25 @@
 #===========================================================================
 $YouTubeRoot = 'D:\Youtube'
 if ($env:WATCH_YOUTUBE) { $YouTubeRoot = $env:WATCH_YOUTUBE }
+# Other places with YouTube videos saved by hand. Read only, never changed. Only the files
+# directly inside each folder whose name fits its Rule count; (?<id>...) is the video ID.
+# Add a place here.
+$YtDownRule = '^YTDown\.com_YouTube_Media_(?<id>[A-Za-z0-9_-]{11})_.*\.mp4$'
+$YouTubeSavedPlaces = @()
+if ($env:USERPROFILE) {
+    $YouTubeSavedPlaces = @(
+        [pscustomobject]@{ Folder = (Join-Path $env:USERPROFILE 'Downloads'); Rule = $YtDownRule }
+    )
+}
+if ($env:WATCH_YT_SAVED) {
+    $YouTubeSavedPlaces = @($env:WATCH_YT_SAVED -split ';' | Where-Object { $_ -and $_ -ne 'off' } |
+        ForEach-Object { [pscustomobject]@{ Folder = $_; Rule = $YtDownRule } })
+}
 $YouTubeCache = Join-Path (Split-Path -Parent $PSScriptRoot) 'private\youtube-cache'
 if ($env:WATCH_YT_CACHE) { $YouTubeCache = $env:WATCH_YT_CACHE }
+# Details found by hand for videos the lookup cannot reach: <id>.json (see Read-YtDetails)
+$YouTubeDetails = Join-Path (Split-Path -Parent $PSScriptRoot) 'private\youtube-details'
+if ($env:WATCH_YT_DETAILS) { $YouTubeDetails = $env:WATCH_YT_DETAILS }
 $YouTubeVideoExts = @('.mp4', '.m4v', '.mkv', '.webm', '.mov')
 $script:YtDlp = $null
 $script:YtDlpAsked = $false
@@ -40,6 +65,15 @@ function Split-YouTubeFileName([string]$fileName) {
         Base = $Matches['base']; Id = $Matches['id']
         Suffix = $Matches['suffix'].TrimStart('.'); Ext = $Matches['ext'].ToLowerInvariant()
     }
+}
+
+# The video ID of a video saved by hand ("YTDown.com_YouTube_Media_<ID>_..."), or $null
+function Get-SavedYouTubeId([string]$fileName) {
+    $rules = @($YouTubeSavedPlaces | ForEach-Object { $_.Rule }) + @($YtDownRule) | Select-Object -Unique
+    foreach ($rule in $rules) {
+        if ($fileName -match $rule) { return $Matches['id'] }
+    }
+    return $null
 }
 
 function Test-YouTubeDate([string]$text) {
@@ -443,6 +477,58 @@ function Get-YouTubeThumbnail([string]$id, $rec, [bool]$online) {
     }
     return $null
 }
+
+# Details found by hand for a video the lookup cannot reach (private\youtube-details\<id>.json):
+#   { "schema": 1, "id": "<id>", "title": "...", "channel": "...", "uploadDate": "YYYY-MM-DD",
+#     "description": "...", "chapters": [ { "startSec": 0, "title": "..." } ],
+#     "notConfirmed": [ "upload date" ], "sources": { "title": "where it came from", ... } }
+# $null when there is no such file. NotConfirmed lists what could not be checked.
+function Read-YtDetails([string]$id) {
+    if ($id -notmatch '^[A-Za-z0-9_-]{11}$') { return $null }
+    $p = Join-Path $YouTubeDetails "$id.json"
+    if (-not (Test-Path -LiteralPath $p)) { return $null }
+    $j = ConvertFrom-JsonSafe (Read-YtText $p)
+    if ($null -eq $j) { return $null }
+    $chapters = @()
+    foreach ($c in @(Get-YtProp $j 'chapters')) {
+        if ($null -ne $c -and (Get-YtProp $c 'title')) { $chapters += [pscustomobject]@{ StartSec = [int](Get-YtProp $c 'startSec'); Title = ([string](Get-YtProp $c 'title')).Trim() } }
+    }
+    $unsure = @(@(Get-YtProp $j 'notConfirmed') | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    return [pscustomobject]@{
+        Id = $id; Title = ([string](Get-YtProp $j 'title')).Trim(); Channel = ([string](Get-YtProp $j 'channel')).Trim()
+        Date = [string](Get-YtProp $j 'uploadDate'); Description = [string](Get-YtProp $j 'description')
+        Chapters = $chapters; NotConfirmed = $unsure; File = $p
+    }
+}
+
+# A picture made from one frame of the video (a tenth of the way in), for a saved video with
+# no picture: <cache>\<id>.frame.jpg. ffmpeg only reads the video; the picture is made in TEMP
+# and then moved to the cache. $null when ffmpeg is not there or no frame could be read.
+function New-YouTubeFrameThumbnail([string]$id, [string]$videoPath, [double]$durationSec = 0) {
+    $dest = Join-Path $YouTubeCache "$id.frame.jpg"
+    if ((Test-Path -LiteralPath $dest) -and (Get-Item -LiteralPath $dest).Length -gt 0) { return $dest }
+    if (-not (Get-Command Find-Ffmpeg -ErrorAction SilentlyContinue)) { return $null }
+    $ff = Find-Ffmpeg 'ffmpeg'; $fp = Find-Ffmpeg 'ffprobe'
+    if (-not $ff) { return $null }
+    if (Get-Command Assert-SafeTarget -ErrorAction SilentlyContinue) { Assert-SafeTarget $dest }
+    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+        if ($durationSec -le 0 -and $fp) {
+            $d = (& $fp -v error -show_entries format=duration -of default=nw=1:nk=1 $videoPath 2>$null | Select-Object -First 1)
+            $v = 0.0; if ([double]::TryParse([string]$d, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { $durationSec = $v }
+        }
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) "watch-frame-$id-$PID.jpg"
+        foreach ($at in @(($durationSec * 0.1), 0)) {
+            $ss = ([math]::Max(0, $at)).ToString('0.###', [Globalization.CultureInfo]::InvariantCulture)
+            & $ff -hide_banner -loglevel error -y -ss $ss -i $videoPath -frames:v 1 -vf "scale='min(1280,iw)':-2" -q:v 3 $tmp 2>&1 | Out-Null
+            if ((Test-Path -LiteralPath $tmp) -and (Get-Item -LiteralPath $tmp).Length -gt 0) { break }
+        }
+        if (-not ((Test-Path -LiteralPath $tmp) -and (Get-Item -LiteralPath $tmp).Length -gt 0)) { return $null }
+        if (-not (Test-Path -LiteralPath $YouTubeCache)) { [void](New-Item -ItemType Directory -Path $YouTubeCache -Force) }
+        Move-Item -LiteralPath $tmp -Destination $dest -Force
+        return $dest
+    } finally { $ErrorActionPreference = $old }
+}
 #endregion
 
 #---------------------------------------------------------------------------
@@ -477,20 +563,30 @@ function Get-YouTubeInfo([string]$videoPath, [bool]$online = $false, [double]$du
     $leaf = Split-Path -Leaf $videoPath
     $notes = New-Object System.Collections.Generic.List[string]
     $name = Split-YouTubeFileName $leaf
+    $savedId = $null; if (-not $name) { $savedId = Get-SavedYouTubeId $leaf }
     $info = [ordered]@{
         Path = $videoPath; Id = $null; Channel = ''; Title = ''; Date = ''; Description = ''
         Chapters = @(); ChapterSource = 'none'; Thumbnail = $null; ThumbnailSource = $null
         Subs = @(); SubNotes = @(); Missing = @(); Notes = @(); LookedUp = $false
+        Saved = $false; DetailsFrom = ''; NotConfirmed = @()
     }
-    if (-not $name) {
+    if (-not $name -and -not $savedId) {
         $info.Missing = @('video ID in the file name')
         $info.Notes = @('The file name has no (video ID), so nothing can be looked up.')
         return [pscustomobject]$info
     }
-    $info.Id = $name.Id
-    $parts = Split-YouTubeBase $name.Base
-    $info.Channel = $parts.Channel; $info.Title = $parts.Title; $info.Date = $parts.Date
-    $side = Get-YouTubeSidecars $videoPath
+    if ($name) {
+        $info.Id = $name.Id
+        $parts = Split-YouTubeBase $name.Base
+        $info.Channel = $parts.Channel; $info.Title = $parts.Title; $info.Date = $parts.Date
+        if ($info.Title) { $info.DetailsFrom = 'file name' }
+        $side = Get-YouTubeSidecars $videoPath
+    } else {
+        # Saved by hand: only the ID is in the name, and nothing lies next to it
+        $info.Id = $savedId; $info.Saved = $true
+        $side = [pscustomobject]@{ Description = $null; Thumbnail = $null; Subs = @() }
+        $notes.Add('Saved by hand (not by JDownloader).')
+    }
     if ($side.Description) { $info.Description = (Read-YtText $side.Description).Trim() }
     if ($side.Thumbnail) { $info.Thumbnail = $side.Thumbnail; $info.ThumbnailSource = 'file' }
 
@@ -501,8 +597,23 @@ function Get-YouTubeInfo([string]$videoPath, [bool]$online = $false, [double]$du
         if (-not $info.Channel -and $rec.Channel) { $info.Channel = $rec.Channel; $info.LookedUp = $true }
         if (-not $info.Date -and (Test-YouTubeDate $rec.Date)) { $info.Date = $rec.Date; $info.LookedUp = $true }
         if (-not $info.Description -and $rec.Description) { $info.Description = $rec.Description.Trim(); $info.LookedUp = $true }
+        if ($info.LookedUp -and -not $info.DetailsFrom) { $info.DetailsFrom = 'lookup' }
     }
-    if (-not $info.Channel) {
+    # Still blank: the details found by hand (only when the lookup could not reach the video)
+    $det = Read-YtDetails $info.Id
+    if ($det) {
+        $used = $false
+        if (-not $info.Title -and $det.Title) { $info.Title = $det.Title; $used = $true }
+        if (-not $info.Channel -and $det.Channel) { $info.Channel = $det.Channel; $used = $true }
+        if (-not (Test-YouTubeDate $info.Date) -and (Test-YouTubeDate $det.Date)) { $info.Date = $det.Date; $used = $true }
+        if (-not $info.Description -and $det.Description) { $info.Description = $det.Description.Trim(); $used = $true }
+        if ($used) {
+            if ($info.DetailsFrom) { $info.DetailsFrom += ' + details file' } else { $info.DetailsFrom = 'details file' }
+            $info.NotConfirmed = @($det.NotConfirmed)
+            $notes.Add("Details from $($det.File) (found by hand).")
+        }
+    }
+    if (-not $info.Channel -and -not $info.Saved) {
         $folder = Split-Path -Leaf (Split-Path -Parent $videoPath)
         if ($folder -and $folder -ne (Split-Path -Leaf $YouTubeRoot)) { $info.Channel = $folder; $notes.Add('Channel taken from the folder name.') }
     }
@@ -510,8 +621,14 @@ function Get-YouTubeInfo([string]$videoPath, [bool]$online = $false, [double]$du
         $t = Get-YouTubeThumbnail $info.Id $rec ($online -and $needs)
         if ($t) { $info.Thumbnail = $t; $info.ThumbnailSource = 'lookup' }
     }
-    # Chapters: YouTube's own list when it was looked up, else the timestamps in the description
+    if (-not $info.Thumbnail -and $info.Saved) {
+        $t = New-YouTubeFrameThumbnail $info.Id $videoPath $durationSec
+        if ($t) { $info.Thumbnail = $t; $info.ThumbnailSource = 'frame' }
+    }
+    # Chapters: YouTube's own list when it was looked up, else the details file's list,
+    # else the timestamps in the description
     if ($rec -and @($rec.Chapters).Count -gt 0) { $info.Chapters = @($rec.Chapters); $info.ChapterSource = 'youtube' }
+    elseif ($det -and $info.DetailsFrom -match 'details file' -and @($det.Chapters).Count -gt 0) { $info.Chapters = @($det.Chapters); $info.ChapterSource = 'details file' }
     else {
         $dur = $durationSec; if ($dur -le 0 -and $rec) { $dur = $rec.DurationSec }
         $c = @(Get-DescriptionChapters $info.Description $dur)
@@ -542,6 +659,35 @@ function Get-YouTubeVideoFiles([string]$root) {
     $files = @(Get-ChildItem -LiteralPath $rootFull -Recurse -File -ErrorAction SilentlyContinue |
         Where-Object { $YouTubeVideoExts -contains $_.Extension.ToLowerInvariant() } | Sort-Object FullName)
     return $files
+}
+
+# The videos saved by hand: files directly inside each saved place whose name fits its rule. Never writes.
+function Get-SavedYouTubeFiles {
+    $out = @()
+    foreach ($place in @($YouTubeSavedPlaces)) {
+        if (-not $place.Folder -or -not (Test-Path -LiteralPath $place.Folder)) { continue }
+        $out += @(Get-ChildItem -LiteralPath $place.Folder -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match $place.Rule } | Sort-Object FullName)
+    }
+    return $out
+}
+
+# Every YouTube video Watch can send: D:\Youtube, then the saved places (each file once).
+function Get-AllYouTubeVideoFiles {
+    $seen = @{}; $out = @()
+    foreach ($f in (@(Get-YouTubeVideoFiles $YouTubeRoot) + @(Get-SavedYouTubeFiles))) {
+        $k = $f.FullName.ToLowerInvariant()
+        if (-not $seen.ContainsKey($k)) { $seen[$k] = $true; $out += $f }
+    }
+    return $out
+}
+
+# "D:\Youtube and C:\Users\...\Downloads (saved videos)" for messages
+function Get-YouTubePlacesText {
+    $t = $YouTubeRoot
+    $saved = @($YouTubeSavedPlaces | ForEach-Object { $_.Folder })
+    if ($saved.Count -gt 0) { $t += " and $($saved -join ', ') (videos saved by hand)" }
+    return $t
 }
 #endregion
 
@@ -591,11 +737,12 @@ function New-YouTubeItem($info) {
     $bytes = [double]$fi.Length
     if ($info.Thumbnail -and (Test-Path -LiteralPath $info.Thumbnail)) { $bytes += (Get-Item -LiteralPath $info.Thumbnail).Length }
     $label = "$($info.Date)  $($info.Title)"
+    $root = $YouTubeRoot; if ($info.Saved) { $root = Split-Path -Parent $info.Path }
     return [pscustomobject]@{
         Kind = 'YouTube'; Label = $label; Search = (Fold "$($info.Channel) $($info.Title) $($info.Date) $($info.Id)")
         Title = $info.Title; Channel = $info.Channel; Group = $info.Channel; Year = $null; Collection = $info.Channel; Number = $null
         Id = "yt/$($info.Id)"; PhoneDir = (Get-YouTubePhoneDir $info); Files = @($fi); Bytes = $bytes
-        Source = $info.Path; Root = $YouTubeRoot; DupKey = "y|$($info.Id)"
+        Source = $info.Path; Root = $root; DupKey = "y|$($info.Id)"
         Info = $info; OnPhone = $false; Selected = $false
     }
 }
@@ -616,9 +763,11 @@ function Read-YouTubeInfos($files, [bool]$online) {
 # Offers the YouTube lookup for missing details, and lists every video that still lacks a
 # title, channel, upload date or picture (those are left out of the menu).
 function Get-YouTubeItems {
-    if (-not (Test-Path -LiteralPath $YouTubeRoot)) { Write-Warn2 "  $YouTubeRoot was not found, so there are no YouTube videos."; return @() }
-    $files = @(Get-YouTubeVideoFiles $YouTubeRoot)
-    if ($files.Count -eq 0) { Write-Warn2 "  No videos in $YouTubeRoot yet."; return @() }
+    if (-not (Test-Path -LiteralPath $YouTubeRoot)) { Write-Note "  $YouTubeRoot was not found (only videos saved by hand can be listed)." }
+    $files = @(Get-AllYouTubeVideoFiles)
+    if ($files.Count -eq 0) { Write-Warn2 "  No videos in $(Get-YouTubePlacesText) yet."; return @() }
+    $nSaved = @($files | Where-Object { Get-SavedYouTubeId $_.Name }).Count
+    if ($nSaved -gt 0) { Write-Note ("  {0} of them saved by hand (read only)." -f $nSaved) }
     Write-Note ("  {0} video file(s). Reading names, descriptions and captions..." -f $files.Count)
     $infos = @(Read-YouTubeInfos $files $false)
     $todo = @($infos | Where-Object { $_.Id -and (@($_.Missing).Count -gt 0 -or -not $_.Description) })

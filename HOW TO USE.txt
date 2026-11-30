@@ -120,7 +120,8 @@ Watch-Phone-Sync.cmd
          3 Back up saved places          4 Restore saved places
          5 Give Watch access to its files (after a fresh install)
          6 Pre-convert titles on this PC (no phone needed)
-         7 Send YouTube videos (from D:\Youtube, by channel)
+         7 Send YouTube videos (from D:\Youtube and saved in Downloads,
+           by channel)
          8 Remove everything I have already watched (frees space)
          Q Quit
     4. Follow the questions. Type Q and press Enter when done.
@@ -141,6 +142,32 @@ Watch-Phone-Sync.cmd
       4. Type D and press Enter.
       5. It shows what will be deleted and how much space comes back.
          Type Y and press Enter to delete, or N to change nothing.
+
+  YOUTUBE VIDEOS SAVED BY HAND (added 30 November 2026):
+    What: sometimes JDownloader can't get a video ("Video unavailable").
+          Then you can save it with the YTDown.com website instead. Watch
+          finds it in your Downloads folder and sends it like the others,
+          listed under its real channel.
+    Steps to add one:
+      1. Save the video from YTDown.com into your Downloads folder.
+         Leave the name exactly as the website gives it, for example
+           YTDown.com_YouTube_Media_cR1lEhVnTL8_DESTINY-FOREVER-..._1080p.mp4
+         (the 11 letters after "Media_" are the video's YouTube number;
+         Watch needs them).
+      2. Double-click "Watch-YouTube-Check.cmd". The video shows under
+         "Videos saved by hand", with its channel, title, date and picture.
+      3. If it says "missing: title, channel, upload date", the details
+         could not be found automatically. Ask Claude to find them: Claude
+         saves them in private\youtube-details\<number>.json and you don't
+         type anything. "Not confirmed" lines tell you which details Claude
+         could not check for sure.
+      4. Send it with Watch-Phone-Sync.cmd, option 7, like any YouTube video.
+         It is checked and made phone-safe the same way, and counts towards
+         the 50 GB cap.
+    Watch never moves, renames or changes anything in Downloads. You can
+    delete the file from Downloads yourself after it is on the phone.
+    No picture? Watch uses YouTube's picture, or else takes one frame
+    from the video.
 
   MARVEL IN TWO ORDERS (added 30 November 2026):
     The Marvel films and shows (the Phase folders and the Netflix Defenders

@@ -13,7 +13,10 @@ data class Movie(
     val title: String,
     val year: Int? = null,
     val collection: String? = null,
+    /** Place in the collection in release order. */
     val collectionNumber: Int? = null,
+    /** Place in story (chronological) order; only titles in scripts\marvel-orders.txt have one (Session 15). */
+    val collectionNumberChrono: Int? = null,
     val overview: String = "",
     val genres: List<String> = emptyList(),
     val runtimeMin: Int? = null,
@@ -60,6 +63,10 @@ data class Episode(
     val airDate: String? = null,
     val still: String? = null,
     val file: String? = null,
+    /** A season that is part of a collection (the Marvel series): its name and both numbers. */
+    val collection: String? = null,
+    val collectionNumber: Int? = null,
+    val collectionNumberChrono: Int? = null,
 )
 
 /**

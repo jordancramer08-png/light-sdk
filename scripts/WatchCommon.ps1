@@ -46,6 +46,7 @@ $VideoExts   = @('.mp4', '.m4v', '.mkv', '.webm', '.mov', '.avi', '.wmv', '.mpg'
 . (Join-Path $PSScriptRoot 'WatchSafe.ps1')     # the Watch-safe rules (CLAUDE.md section 8)
 . (Join-Path $PSScriptRoot 'LibraryRules.ps1')  # report, staging, smoke test, why-won't-it-play rules
 . (Join-Path $PSScriptRoot 'WatchYouTube.ps1')   # YouTube folder rules: names, chapters, subtitles, lookup
+. (Join-Path $PSScriptRoot 'CollectionOrder.ps1') # release / story order (scripts\marvel-orders.txt)
 # Picture encoder: 'fast' (libx264 veryfast, default) or 'medium' (the old path). Fast falls back
 # to medium by itself. WATCH_ENCODER=fast / medium forces one (Session 12).
 $Encoder = Get-EncoderChoice $env:WATCH_ENCODER
@@ -400,6 +401,14 @@ function Get-Library {
         }
         foreach ($it in $items) { $all.Add($it) }
         Write-Note ("  {0} - {1} titles/seasons ({2}, {3:N1} s)" -f $root, $items.Count, $how, $watch.Elapsed.TotalSeconds)
+    }
+    $script:OrderReport = @(Set-CollectionOrders $all @(Read-OrderFile $OrdersFile))
+    foreach ($r in $script:OrderReport) {
+        $np = @($r.NotPlaced).Count
+        if ($r.Placed + $np -eq 0) { continue }
+        $msg = "  $($r.Name): $($r.Placed) in release and story order"
+        if ($np -gt 0) { $msg += ", $np not placed (Watch-Collection-Order-Check.cmd lists them)" }
+        Write-Note $msg
     }
     Find-Duplicates $all
     return $all
@@ -869,6 +878,7 @@ $script:TmdbOff = $false
 # Reads the key once. Without one, titles go with what the file name says.
 function Initialize-Tmdb {
     $script:TmdbOff = $true
+    if ($env:WATCH_TMDB -eq 'off') { Write-Note '  TMDB is off (WATCH_TMDB=off).'; return }
     if (-not (Test-Path -LiteralPath $TmdbKeyFile)) {
         Write-Warn2 '  No TMDB key (private\tmdb-key.txt): titles go without TMDB posters and details.'
         return
@@ -1092,6 +1102,8 @@ function Get-Meta($meta, [string]$name, $fallback) {
 # The folder's collection wins when it's numbered (story order);
 # otherwise TMDB's ("Harry Potter Collection") beats a category folder like "Family".
 function Get-Collection($item, $meta) {
+    $ordered = Get-Prop $item 'OrderCollection'
+    if ($ordered) { return $ordered }
     if ($item.Collection -and $item.Number) { return $item.Collection }
     return (Get-Meta $meta 'Collection' $item.Collection)
 }
@@ -1112,6 +1124,11 @@ function New-MovieJson($item, $r, [string]$videoName, [bool]$hasPoster, [double]
         width = $w; height = $h; videoCodec = $vc; audioCodec = $ac
         bytes = [long]$bytes; sentAt = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss')
         source = $item.Source
+    }
+    # In marvel-orders.txt: release number, and the story number next to it (Session 15)
+    if (Get-Prop $item 'OrderCollection') {
+        $o['collectionNumber'] = Get-Prop $item 'ReleaseNo'
+        $o.Insert(6, 'collectionNumberChrono', (Get-Prop $item 'StoryNo'))
     }
     return ConvertTo-Json2 $o
 }
@@ -1139,6 +1156,13 @@ function New-EpisodeJson($item, $ep, $r, [string]$videoName, $tmdbEp, [string]$s
     $o = [ordered]@{ schema = 1; id = "$($item.ShowName)/$code"; title = $title
         season = $ep.Season; episode = $ep.Episode; overview = [string](Get-Prop $tmdbEp 'overview')
         runtimeMin = $runtime; airDate = $airDate; still = $still; file = $videoName }
+    # A season in marvel-orders.txt: its collection and both numbers (Session 15)
+    $ordered = Get-Prop $item 'OrderCollection'
+    if ($ordered) {
+        $o['collection'] = $ordered
+        $o['collectionNumber'] = Get-Prop $item 'ReleaseNo'
+        $o['collectionNumberChrono'] = Get-Prop $item 'StoryNo'
+    }
     return ConvertTo-Json2 $o
 }
 #endregion

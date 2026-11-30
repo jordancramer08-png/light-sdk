@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.jordan.watch.logic.CollectionOrder
 import com.jordan.watch.logic.StorageMath
 import com.jordan.watch.storage.StorageUsage
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,8 @@ import com.thelightphone.sdk.ui.gridUnitsAsDp
 
 /**
  * Settings (saved in .state/settings.json at each tap): theme, poster columns, library view,
- * skip step, start orientation, subtitle size and position, what Watch uses on the phone, then the TMDB credit TMDB's terms require.
+ * skip step, start orientation, subtitle size and position, collection order (Release / Story),
+ * what Watch uses on the phone, then the TMDB credit TMDB's terms require.
  */
 class SettingsScreen(sealedActivity: SealedLightActivity) : VolumeKeyScreen<Unit>(sealedActivity) {
 
@@ -67,6 +69,9 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : VolumeKeyScreen<Unit
                 ChoiceSection("Subtitle position", SUBTITLE_POSITIONS, s.subtitlePosition.takeIf { it in SUBTITLE_POSITIONS } ?: "BOTTOM", ::subtitlePositionName) { p ->
                     save { it.copy(subtitlePosition = p) }
                 }
+                ChoiceSection("Collection order", CollectionOrder.entries, s.chosenCollectionOrder, ::orderName) { o ->
+                    save { it.copy(collectionOrder = o.name) }
+                }
                 SectionHeading("Storage")
                 LightText(text = usage ?: "Measuring...", variant = LightTextVariant.Detail)
                 SectionHeading("About")
@@ -77,6 +82,11 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : VolumeKeyScreen<Unit
     }
 
     private fun save(change: (WatchSettings) -> WatchSettings) = WatchLibrary.inBackground { WatchLibrary.repositories.settings.update(change) }
+
+    private fun orderName(order: CollectionOrder) = when (order) {
+        CollectionOrder.RELEASE -> "Release (when they came out)"
+        CollectionOrder.STORY -> "Story (Marvel timeline)"
+    }
 
     private fun themeName(name: String) = if (name == "LIGHT") "Light" else "Dark"
 

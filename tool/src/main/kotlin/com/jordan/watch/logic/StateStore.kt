@@ -42,7 +42,12 @@ data class WatchSettings(
     val tabViews: Map<String, TabView> = emptyMap(),
     /** The speed a YouTube channel's new videos start at, by channel id. */
     val channelSpeeds: Map<String, Float> = emptyMap(),
+    /** "RELEASE" or "STORY" ([CollectionOrder]): how collections are listed and what Next up plays. */
+    val collectionOrder: String = CollectionOrder.RELEASE.name,
 ) {
+    /** The saved collection order; anything unknown is release order. */
+    val chosenCollectionOrder: CollectionOrder get() = CollectionOrder.fromSavedName(collectionOrder)
+
     /** A tab's saved view; videos start newest upload first. */
     fun tabView(tab: BrowseTab): TabView =
         tabViews[tab.name] ?: if (tab == BrowseTab.YT_VIDEOS) TabView(sort = SortKey.Upload, ascending = false) else TabView()

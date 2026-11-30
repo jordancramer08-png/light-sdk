@@ -67,7 +67,7 @@ data class LibraryIndex(
 ) {
     companion object {
         /** Bump when the entries change meaning, so old saved indexes are thrown away. */
-        const val VERSION = 2
+        const val VERSION = 3
     }
 }
 
@@ -92,8 +92,8 @@ class LibraryIndexStore(private val file: File) {
     }
 }
 
-/** A collection's movies in story order. */
-data class MovieCollection(val name: String, val movies: List<MovieEntry>)
+/** A collection's movies (by collection number) and the TV seasons that belong to it. */
+data class MovieCollection(val name: String, val movies: List<MovieEntry>, val seasons: List<CollectionSeason> = emptyList())
 
 /**
  * The library in memory, with quick lookups by id. Built once per scan (off the main
@@ -116,13 +116,17 @@ class Library(val index: LibraryIndex = LibraryIndex()) {
         channels.flatMap { channel -> channel.videos.map { it.info.id to (channel to it) } }.toMap()
     }
 
-    /** Collections A–Z, each in story order (collectionNumber, then year, then title). */
+    /**
+     * Collections A–Z: films by collectionNumber (then year, then title), plus any TV seasons whose
+     * episodes name the collection. [CollectionOrders.ordered] puts them in release or story order.
+     */
     val collections: List<MovieCollection> by lazy {
-        movies.filter { it.movie.collection != null }
-            .groupBy { it.movie.collection!! }
-            .map { (name, entries) ->
-                val ordered = NextUp.collectionOrder(entries.map { it.movie })
-                MovieCollection(name, ordered.map { moviesById.getValue(it.id) })
+        val films = movies.filter { it.movie.collection != null }.groupBy { it.movie.collection!! }
+        val seasons = CollectionOrders.seasonsByCollection(shows)
+        (films.keys + seasons.keys).distinct()
+            .map { name ->
+                val ordered = NextUp.collectionOrder(films[name].orEmpty().map { it.movie })
+                MovieCollection(name, ordered.map { moviesById.getValue(it.id) }, seasons[name].orEmpty())
             }
             .sortedBy { Sorting.sortTitle(it.name) }
     }

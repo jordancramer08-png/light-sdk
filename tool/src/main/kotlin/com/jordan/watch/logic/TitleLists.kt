@@ -35,13 +35,36 @@ object TitleLists {
             )
         }
 
-    /** A collection's films in story order, numbered: "1. Philosopher's Stone". */
-    fun collection(library: Library, name: String, positions: Map<String, Position>, watched: Map<String, Long>): List<Tile> {
-        val films = library.collections.firstOrNull { it.name == name }?.movies ?: return emptyList()
-        return films.mapIndexed { i, entry ->
-            val tile = Browse.movieTile(entry, positions, watched)
-            tile.copy(title = "${entry.movie.collectionNumber ?: (i + 1)}. ${tile.title}")
+    /**
+     * A collection's films and seasons in [order], numbered: "1. Philosopher's Stone". A season
+     * shows as "WandaVision · Season 1" with its episode count and opens the season.
+     */
+    fun collection(
+        library: Library,
+        name: String,
+        positions: Map<String, Position>,
+        watched: Map<String, Long>,
+        order: CollectionOrder = CollectionOrder.RELEASE,
+    ): List<Tile> {
+        val c = library.collections.firstOrNull { it.name == name } ?: return emptyList()
+        val hasStory = CollectionOrders.hasStory(c)
+        return CollectionOrders.ordered(c, order).mapIndexed { i, part ->
+            val tile = part.movie?.let { Browse.movieTile(it, positions, watched) } ?: seasonTile(library, part, watched)
+            val n = CollectionOrders.number(part, order, i, hasStory)
+            tile.copy(title = if (n != null) "$n. ${tile.title}" else tile.title)
         }
+    }
+
+    private fun seasonTile(library: Library, part: CollectionPart, watched: Map<String, Long>): Tile {
+        val s = part.season!!
+        val row = seasons(library, s.show, watched).firstOrNull { it.season == s.season }
+        return Tile(
+            id = part.id,
+            title = part.title,
+            detail = row?.detail.orEmpty(),
+            poster = s.show.show.poster?.let { "${s.show.folder}/$it" },
+            watched = row?.allWatched == true,
+        )
     }
 
     /** Watchlist titles in the order added (movies and shows); ids no longer on the phone are skipped. */

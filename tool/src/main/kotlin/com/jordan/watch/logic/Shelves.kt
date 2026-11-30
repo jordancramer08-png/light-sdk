@@ -68,15 +68,17 @@ object Shelves {
             )
         }
 
-    /** Collections A–Z, each shown with its first film's poster. */
+    /** Collections A–Z, each shown with its first film's poster (or its first show's). */
     fun collections(library: Library): List<Tile> =
         library.collections.map { collection ->
-            val first = collection.movies.first()
+            val first = collection.movies.firstOrNull()
+            val show = collection.seasons.firstOrNull()?.show
+            val seasons = collection.seasons.size.takeIf { it > 0 }?.let { " · " + count(it, "season") }.orEmpty()
             Tile(
                 id = "collection:" + collection.name,
                 title = collection.name,
-                detail = count(collection.movies.size, "film"),
-                poster = posterPath(first.folder, first.movie.poster),
+                detail = count(collection.movies.size, "film") + seasons,
+                poster = if (first != null) posterPath(first.folder, first.movie.poster) else show?.let { posterPath(it.folder, it.show.poster) },
             )
         }
 

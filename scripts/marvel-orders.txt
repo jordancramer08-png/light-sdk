@@ -1,0 +1,200 @@
+# Watch - collection orders (Session 15)
+#
+# A collection here can be watched in two orders on the phone: Release or Story.
+# Watch-Phone-Sync writes both numbers into each title's movie.json / episode json.
+# Titles that are not in this file keep their folder collection, exactly as before.
+#
+# How to write it (plain text; a line starting with # is a note):
+#   [Name]                 starts a collection (the name shown in the app)
+#   folders: <pattern>     titles in these folders (under a source folder) also belong to it;
+#                          if one of them is on neither list it goes at the end, and
+#                          Watch-Collection-Order-Check.cmd lists it as "not placed"
+#   release:               the release order follows, one title per line
+#   story:                 the story (chronological) order follows, one title per line
+#   A film or special:     Title (Year)
+#   One TV season:         Show (Year) - Season N      (Year = the show's first year)
+#   Case, accents, punctuation, "&" / "and" and a leading "The" don't matter.
+#
+# Sources (checked 2026-11-30):
+#   Release order: Disney+ "How To Watch The Marvel Movies In Release Date Order On Disney+"
+#     (disneyplus.com/explore/articles/marvel-movies-in-order, revised 2026-11-25), with
+#     series and specials in premiere order as in the numbered Phase folders on D:\, and the
+#     Netflix shows by their Netflix premiere dates.
+#   Story order: the Disney+ "MCU Complete Timeline" as listed by What's On Disney Plus
+#     (whatsondisneyplus.com/what-order-to-watch-marvel-on-disney/, 2026-10-24; marvel.com's
+#     own timeline page could not be opened). Three titles that list leaves out come from
+#     ComicBook.com's copy of the same Disney+ timeline (2024-11-18): Iron Fist and The
+#     Defenders (after Luke Cage) and Spider-Man: No Way Home (after Eternals).
+#   The timeline names each series once, so all its seasons sit together at that place.
+#   Not on either timeline list, so no story number: X-Men '97, Your Friendly Neighborhood
+#   Spider-Man, Marvel Zombies. VisionQuest (2026) is on the timeline but not on D:\ yet.
+
+[Marvel Cinematic Universe]
+folders: Marvel Cinematic Universe\Phase *
+folders: Television\Defenders Saga (Netflix)\*
+
+release:
+Iron Man (2008)
+The Incredible Hulk (2008)
+Iron Man 2 (2010)
+Thor (2011)
+The Consultant (2011)
+Captain America: The First Avenger (2011)
+A Funny Thing Happened on the Way to Thor's Hammer (2011)
+The Avengers (2012)
+Item 47 (2012)
+Iron Man 3 (2013)
+Agent Carter (2013)
+Thor: The Dark World (2013)
+All Hail the King (2014)
+Captain America: The Winter Soldier (2014)
+Guardians of the Galaxy (2014)
+Daredevil (2015) - Season 1
+Avengers: Age of Ultron (2015)
+Ant-Man (2015)
+Jessica Jones (2015) - Season 1
+Daredevil (2015) - Season 2
+Captain America: Civil War (2016)
+Luke Cage (2016) - Season 1
+Doctor Strange (2016)
+Iron Fist (2017) - Season 1
+Guardians of the Galaxy Vol. 2 (2017)
+Spider-Man: Homecoming (2017)
+The Defenders (2017) - Season 1
+Thor: Ragnarok (2017)
+The Punisher (2017) - Season 1
+Black Panther (2018)
+Jessica Jones (2015) - Season 2
+Avengers: Infinity War (2018)
+Luke Cage (2016) - Season 2
+Ant-Man and the Wasp (2018)
+Iron Fist (2017) - Season 2
+Daredevil (2015) - Season 3
+The Punisher (2017) - Season 2
+Captain Marvel (2019)
+Avengers: Endgame (2019)
+Jessica Jones (2015) - Season 3
+Spider-Man: Far From Home (2019)
+WandaVision (2021) - Season 1
+The Falcon and the Winter Soldier (2021) - Season 1
+Loki (2021) - Season 1
+Black Widow (2021)
+What If... (2021) - Season 1
+Shang-Chi and the Legend of the Ten Rings (2021)
+Eternals (2021)
+Hawkeye (2021) - Season 1
+Spider-Man: No Way Home (2021)
+Moon Knight (2022) - Season 1
+Doctor Strange in the Multiverse of Madness (2022)
+Ms. Marvel (2022) - Season 1
+Thor: Love and Thunder (2022)
+I Am Groot (2022) - Season 1
+She-Hulk: Attorney at Law (2022) - Season 1
+Werewolf by Night (2022)
+Black Panther: Wakanda Forever (2022)
+The Guardians of the Galaxy Holiday Special (2022)
+Ant-Man and the Wasp: Quantumania (2023)
+Guardians of the Galaxy Vol. 3 (2023)
+Secret Invasion (2023) - Season 1
+I Am Groot (2022) - Season 2
+Loki (2021) - Season 2
+The Marvels (2023)
+What If... (2021) - Season 2
+Echo (2024) - Season 1
+X-Men '97 (2024) - Season 1
+Deadpool & Wolverine (2024)
+Agatha All Along (2024) - Season 1
+What If... (2021) - Season 3
+Your Friendly Neighborhood Spider-Man (2025) - Season 1
+Captain America: Brave New World (2025)
+Daredevil: Born Again (2025) - Season 1
+Thunderbolts* (2025)
+Ironheart (2025) - Season 1
+The Fantastic Four: First Steps (2025)
+Eyes of Wakanda (2025) - Season 1
+Marvel Zombies (2025) - Season 1
+Wonder Man (2025) - Season 1
+Daredevil: Born Again (2025) - Season 2
+X-Men '97 (2024) - Season 2
+A Marvel Television Special Presentation The Punisher One Last Kill (2026)
+
+story:
+Eyes of Wakanda (2025) - Season 1
+Captain America: The First Avenger (2011)
+Agent Carter (2013)
+Captain Marvel (2019)
+Iron Man (2008)
+Iron Man 2 (2010)
+The Incredible Hulk (2008)
+A Funny Thing Happened on the Way to Thor's Hammer (2011)
+Thor (2011)
+The Consultant (2011)
+The Avengers (2012)
+Item 47 (2012)
+Thor: The Dark World (2013)
+Iron Man 3 (2013)
+All Hail the King (2014)
+Captain America: The Winter Soldier (2014)
+Guardians of the Galaxy (2014)
+Guardians of the Galaxy Vol. 2 (2017)
+Daredevil (2015) - Season 1
+Daredevil (2015) - Season 2
+Daredevil (2015) - Season 3
+Jessica Jones (2015) - Season 1
+Jessica Jones (2015) - Season 2
+Jessica Jones (2015) - Season 3
+I Am Groot (2022) - Season 1
+I Am Groot (2022) - Season 2
+Avengers: Age of Ultron (2015)
+Ant-Man (2015)
+Luke Cage (2016) - Season 1
+Luke Cage (2016) - Season 2
+Iron Fist (2017) - Season 1
+Iron Fist (2017) - Season 2
+The Defenders (2017) - Season 1
+Captain America: Civil War (2016)
+Black Widow (2021)
+Black Panther (2018)
+The Punisher (2017) - Season 1
+The Punisher (2017) - Season 2
+Spider-Man: Homecoming (2017)
+Doctor Strange (2016)
+Thor: Ragnarok (2017)
+Ant-Man and the Wasp (2018)
+Avengers: Infinity War (2018)
+Avengers: Endgame (2019)
+Loki (2021) - Season 1
+Loki (2021) - Season 2
+What If... (2021) - Season 1
+What If... (2021) - Season 2
+What If... (2021) - Season 3
+WandaVision (2021) - Season 1
+The Falcon and the Winter Soldier (2021) - Season 1
+Spider-Man: Far From Home (2019)
+Shang-Chi and the Legend of the Ten Rings (2021)
+Eternals (2021)
+Spider-Man: No Way Home (2021)
+Doctor Strange in the Multiverse of Madness (2022)
+Hawkeye (2021) - Season 1
+Moon Knight (2022) - Season 1
+Black Panther: Wakanda Forever (2022)
+Echo (2024) - Season 1
+She-Hulk: Attorney at Law (2022) - Season 1
+Ms. Marvel (2022) - Season 1
+Thor: Love and Thunder (2022)
+Ironheart (2025) - Season 1
+Werewolf by Night (2022)
+The Guardians of the Galaxy Holiday Special (2022)
+Ant-Man and the Wasp: Quantumania (2023)
+Guardians of the Galaxy Vol. 3 (2023)
+Secret Invasion (2023) - Season 1
+The Marvels (2023)
+Deadpool & Wolverine (2024)
+Agatha All Along (2024) - Season 1
+Daredevil: Born Again (2025) - Season 1
+Daredevil: Born Again (2025) - Season 2
+Captain America: Brave New World (2025)
+Thunderbolts* (2025)
+The Fantastic Four: First Steps (2025)
+Wonder Man (2025) - Season 1
+A Marvel Television Special Presentation The Punisher One Last Kill (2026)

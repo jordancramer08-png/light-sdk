@@ -620,3 +620,50 @@ tool code BEFORE any build is installed.
   Library tools (rules) 79.
 - Phone not touched this session. Option 8 against the real phone is checked on Phone Day.
 - **Gradle build + unit tests: PASSED** (BUILD SUCCESSFUL; no Kotlin changed; `logs\session14-build.log`).
+
+## Session 15, Step 2, improvement 8 — Marvel in release and story order (2026-11-30)
+
+- **What:** the MCU films, One-Shots, specials and series seasons (the `Phase *` folders) plus the
+  Netflix Defenders shows are now ONE collection, "Marvel Cinematic Universe", shown and played in
+  **Release** or **Story** (chronological) order. Every other collection is unchanged.
+- **Data file:** `scripts\marvel-orders.txt` (plain text: `[Collection]`, `folders:`, `release:`,
+  `story:`, one `Title (Year)` or `Show (Year) - Season N` per line; matching ignores case, accents,
+  punctuation, `&`/`and`, a leading "The"). Sources, checked 2026-11-30: release = Disney+ release-order
+  article (revised 2026-11-25) + the numbered Phase folders + Netflix premiere dates; story = the Disney+
+  "MCU Complete Timeline" as listed by whatsondisneyplus.com (2026-10-24; marvel.com's own page refused
+  automated reads), plus Iron Fist, The Defenders and Spider-Man: No Way Home placed from ComicBook.com's
+  copy of the same timeline (2024-11-18). The timeline names each series once, so all its seasons sit
+  together at that place.
+- **PC side:** new `scripts\CollectionOrder.ps1` (dot-sourced by `WatchCommon.ps1`): `Read-OrderFile`,
+  `Set-CollectionOrders` (run at the end of `Get-Library`), `Format-OrderReport`. A title joins the
+  collection when it is in its folders, or is on a list and not already numbered in another folder
+  collection (so `D:\Movies\Spider-Man\04 - Homecoming` stays in "Spider-Man"). Json: `collection` =
+  "Marvel Cinematic Universe", `collectionNumber` = release place, new `collectionNumberChrono` = story
+  place (null when not on the story list); episode json of those seasons gets the same three fields.
+  Phone folders and ids are unchanged (watched marks and positions stay valid). Titles in the folders but
+  on no list are numbered after the release list and reported. The send menu shows
+  `[Marvel Cinematic Universe #1, story #5]`. `WATCH_ORDERS` (another order file) and `WATCH_TMDB=off`
+  are for tests.
+- **New double-click file:** `scripts\Watch-Collection-Order-Check.cmd` (read only; saves
+  `logs\collection-order-report.txt`). Real run on D:\: **80 placed in both orders, 4 not placed** — on
+  no timeline list: X-Men '97 S1 and S2, Marvel Zombies S1, Your Friendly Neighborhood Spider-Man S1
+  (release order kept, last in story order). Every title in the file was found on D:\.
+- **Phone side:** `logic/CollectionOrder.kt` (`CollectionOrder` RELEASE/STORY, `CollectionOrders`:
+  seasons in collections from episode json, release/story sort with missing story numbers last in release
+  order, displayed numbers, `step` = next/previous across films and seasons). `Movie` +
+  `collectionNumberChrono`; `Episode` + `collection`, `collectionNumber`, `collectionNumberChrono` (old
+  json loads with nulls). `WatchSettings.collectionOrder` ("RELEASE" default; old settings.json reads as
+  release). `MovieCollection` gains `seasons`; collection tiles say "N films · N seasons". Collection
+  screen: "Order: Release / Story" button (only when the collection has story numbers); season rows
+  ("Loki · Season 1", id `season:1:Loki (2021)`) open the season. Settings: "Collection order". Player:
+  Previous/Next and Up next follow the chosen order inside a collection (a film can lead to a season's
+  first episode; a season's last episode leads to the next part); titles outside collections as before.
+  `LibraryIndex.VERSION` 3 (one full rescan after the update).
+- **Tests:** new `scripts\tests\Test-CollectionOrder.ps1` (53: line keys, order file, numbering,
+  json, the real marvel-orders.txt, dry-run send of a fake Marvel folder with no TMDB, the check script,
+  source unchanged), added to `Watch-Run-Tests.cmd`. All PC tests pass: Collection order 53, YouTube 92,
+  YouTube send 25, Remove-watched 23, Watch-safe 53, Library tools 79 (rules) and 149 (full end to end).
+  New `CollectionOrderTest.kt` (10). **Gradle build + unit tests: PASSED** (129 tests, 0 failures;
+  `logs\session15-build.log`).
+- **Phone Day checks:** the Order button and season rows on the Collections page; Up next from a film into
+  a season; a Marvel title sent before this session needs re-sending to get its story number.

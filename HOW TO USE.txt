@@ -142,6 +142,44 @@ Watch-Phone-Sync.cmd
       5. It shows what will be deleted and how much space comes back.
          Type Y and press Enter to delete, or N to change nothing.
 
+  MARVEL IN TWO ORDERS (added 30 November 2026):
+    The Marvel films and shows (the Phase folders and the Netflix Defenders
+    shows) now go to the phone as ONE collection, "Marvel Cinematic
+    Universe". On the phone you can list it, and play it with Next up, in
+    either order:
+      Release = the order they came out (Iron Man first).
+      Story   = the order the story happens (Eyes of Wakanda, then
+                Captain America: The First Avenger).
+    In the send list (option 1) a Marvel title shows both numbers, e.g.
+      Iron Man (2008)  [Marvel Cinematic Universe #1, story #5]
+    Titles sent before today don't have the story number yet: send them
+    again (option 1) and they get it. Your saved places are kept.
+    Every other collection (Star Wars, Harry Potter...) works as before.
+
+    On the phone:
+      1. Open Watch, tap Collections at the bottom, then
+         "Marvel Cinematic Universe".
+      2. Tap the "Order: Release" button at the top to switch to
+         "Order: Story" (tap again to switch back). Watch remembers it.
+      3. The same choice is in Settings, under "Collection order".
+      A TV season in the list opens its episodes. When a film or the last
+      episode of a season ends, "Up next" plays the next one in that order.
+      Shows with no place in the story order (X-Men '97, Marvel Zombies,
+      Your Friendly Neighborhood Spider-Man) are listed last, without a number.
+
+    The two lists live in scripts\marvel-orders.txt (plain text; the notes
+    at its top explain the layout and where the story order came from).
+
+Watch-Collection-Order-Check.cmd
+  What: a read-only check of the Marvel order list against D:\. It shows
+        how many Marvel titles have both numbers, and lists any title that
+        is "not placed" (missing from a list, so it goes at the end).
+        Also saved as logs\collection-order-report.txt.
+  When: after adding new Marvel films or shows to D:\Marvel Entertainment.
+  Steps: plug in the D: drive, double-click it, read the list, press a key.
+  If a new title shows as "not placed": add it to scripts\marvel-orders.txt
+  (or ask Claude to), then run the check again.
+
 Watch-Library-Report.cmd
   What: a read-only report of your whole video library: which titles are
         ready for the phone, which need fixing, sizes and times. Opens in

@@ -127,7 +127,8 @@ object Browse {
 
     private fun collectionItem(c: MovieCollection, positions: Map<String, Position>, watched: Map<String, Long>): LibraryItem {
         val films = c.movies.map { it.movie }
-        val ids = films.map { it.id }
+        val episodeIds = c.seasons.flatMap { s -> s.show.episodes.filter { it.episode.season == s.season }.map { it.episode.id } }
+        val ids = films.map { it.id } + episodeIds
         return LibraryItem(
             id = collectionId(c.name), title = c.name,
             year = films.mapNotNull { it.year }.minOrNull(),

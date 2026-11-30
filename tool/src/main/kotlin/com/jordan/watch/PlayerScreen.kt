@@ -43,6 +43,7 @@ import com.jordan.watch.logic.AspectMode
 import com.jordan.watch.logic.Chapter
 import com.jordan.watch.logic.Chapters
 import com.jordan.watch.logic.Cue
+import com.jordan.watch.logic.CollectionOrders
 import com.jordan.watch.logic.NextUp
 import com.jordan.watch.logic.NextUpCountdown
 import com.jordan.watch.logic.PlayerMath
@@ -695,9 +696,16 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
         return null
     }
 
-    /** The previous and next film in the collection, or episode in the show (ids, or null). */
+    /**
+     * The previous and next title (ids, or null). In a collection they follow the chosen order
+     * (Release or Story) and may cross between films and seasons; otherwise the next episode of the show.
+     */
     private fun neighbours(): Pair<String?, String?> {
         val library = WatchLibrary.state.value.library
+        if (CollectionOrders.isInCollection(library, id)) {
+            val order = settings.settings.value.chosenCollectionOrder
+            return CollectionOrders.step(library, id, order, -1) to CollectionOrders.step(library, id, order, +1)
+        }
         library.movie(id)?.let { entry ->
             val all = library.movies.map { it.movie }
             return NextUp.previousMovie(entry.movie, all)?.id to NextUp.nextMovie(entry.movie, all)?.id

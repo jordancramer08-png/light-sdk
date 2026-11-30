@@ -1,9 +1,14 @@
 package com.thelightphone.sdk.audio
 
+import android.Manifest
 import android.app.Application
+import android.app.PendingIntent
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
+import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -32,8 +37,17 @@ internal class LightAudioService : MediaSessionService() {
 
         assertSharedProcess()
 
-        player = ExoPlayer.Builder(this).build().apply {
+        player = ExoPlayer.Builder(this)
+            // Pause when headphones or a Bluetooth device disconnect.
+            .setHandleAudioBecomingNoisy(true)
+            // Keep the CPU awake while playing with the screen off. Only for tools
+            // that declare WAKE_LOCK, since acquiring it without would crash.
+            .setWakeMode(if (hasWakeLockPermission()) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NONE)
+            .build().apply {
             setAudioAttributes(LightAudioUsage.Music.toMedia3AudioAttributes(), true)
+            // Sound only: a video file plays its audio without decoding the picture
+            // (with no surface, Media3 would otherwise decode it into a hidden one).
+            trackSelectionParameters = trackSelectionParameters.soundOnly()
             addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     refreshIdleStop()
@@ -43,6 +57,7 @@ internal class LightAudioService : MediaSessionService() {
         session = MediaSession.Builder(this, player)
             .setId(packageName)
             .setCallback(SessionCallback())
+            .apply { launchIntent()?.let { setSessionActivity(it) } }
             .build()
         detachedSessionState.setHandleChangedListener {
             idleHandler.post(::refreshIdleStop)
@@ -108,6 +123,15 @@ internal class LightAudioService : MediaSessionService() {
         }
     }
 
+    private fun hasWakeLockPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.WAKE_LOCK) == PackageManager.PERMISSION_GRANTED
+
+    /** Tapping the media notification opens the tool. */
+    private fun launchIntent(): PendingIntent? =
+        packageManager.getLaunchIntentForPackage(packageName)?.let { intent ->
+            PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        }
+
     /**
      * Fails loudly if someone gives this service its own process, which would
      * silently give it a second [detachedSessionState] that no tool ever opens
@@ -144,3 +168,10 @@ internal fun shouldStartIdleStop(isPlaying: Boolean, handleOpen: Boolean): Boole
     !isPlaying && !handleOpen
 
 internal const val IDLE_STOP_MS = 60_000L
+
+/** These parameters with picture tracks switched off, so only sound is decoded. */
+internal fun TrackSelectionParameters.soundOnly(): TrackSelectionParameters =
+    buildUpon()
+        .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+        .setTrackTypeDisabled(C.TRACK_TYPE_IMAGE, true)
+        .build()

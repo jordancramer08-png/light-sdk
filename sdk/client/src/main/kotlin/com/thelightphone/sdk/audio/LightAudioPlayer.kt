@@ -136,9 +136,20 @@ class LightAudioPlayer internal constructor(
     }
 
     private fun connectDetachedPlayer(context: Context, usage: LightAudioUsage) {
-        val token = SessionToken(context, ComponentName(context, LightAudioService::class.java))
-        val future = MediaController.Builder(context, token)
+        // The application context, so the handle does not hold on to (or bind
+        // through) an activity that has since closed.
+        val appContext = context.applicationContext
+        val token = SessionToken(appContext, ComponentName(appContext, LightAudioService::class.java))
+        val future = MediaController.Builder(appContext, token)
             .setConnectionHints(detachedConnectionHints(usage))
+            // The service stopped (e.g. the task was swiped away while paused). A
+            // disconnected controller ignores every command, so release this handle
+            // and let the tool open a fresh one.
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    release()
+                }
+            })
             .buildAsync()
         cancelPendingConnection = { future.cancel(false) }
         future.addListener(
@@ -148,7 +159,7 @@ class LightAudioPlayer internal constructor(
                     .onSuccess(::connectPlayer)
                     .onFailure { release() }
             },
-            context.mainExecutor,
+            appContext.mainExecutor,
         )
     }
 

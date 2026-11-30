@@ -1,5 +1,7 @@
 package com.thelightphone.sdk.audio
 
+import androidx.media3.common.C
+import androidx.media3.common.TrackSelectionParameters
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -13,6 +15,14 @@ class LightAudioServiceTest {
         assertFalse(shouldStartIdleStop(isPlaying = false, handleOpen = true))
         assertFalse(shouldStartIdleStop(isPlaying = true, handleOpen = false))
         assertFalse(shouldStartIdleStop(isPlaying = true, handleOpen = true))
+    }
+
+    @Test
+    fun soundOnlySwitchesOffPicturesAndKeepsSound() {
+        val params = TrackSelectionParameters.DEFAULT.soundOnly()
+        assertTrue(C.TRACK_TYPE_VIDEO in params.disabledTrackTypes)
+        assertTrue(C.TRACK_TYPE_IMAGE in params.disabledTrackTypes)
+        assertFalse(C.TRACK_TYPE_AUDIO in params.disabledTrackTypes)
     }
 }
 

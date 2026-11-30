@@ -19,6 +19,12 @@ data class Details(
     val poster: String?,
     val runtimeMin: Int?,
     val isMovie: Boolean,
+    /** The page offers "Remove from phone" (movies and YouTube videos). */
+    val canRemove: Boolean = isMovie,
+    /** The picture is a 16:9 thumbnail (YouTube), shown across the page. */
+    val wide: Boolean = false,
+    /** "1:05  Chapter name" lines; empty for most titles. */
+    val chapters: List<String> = emptyList(),
 )
 
 object DetailsMath {
@@ -58,6 +64,31 @@ object DetailsMath {
         )
     }
 
+    /** A YouTube video: channel, upload day and length, its description and its chapters. */
+    fun forVideo(channel: ChannelEntry, entry: VideoEntry): Details {
+        val v = entry.info
+        return Details(
+            id = v.id,
+            title = v.title,
+            facts = join(channel.channel.title, v.uploadDay, v.durationSec?.takeIf { it > 0 }?.let { clock(it * 1000L) }),
+            genres = null,
+            overview = v.description.trim().ifBlank { null }?.let(::shortDescription),
+            director = null,
+            cast = null,
+            quality = StorageMath.qualityLine(v.height, v.videoCodec, v.audioCodec, v.bytes).ifEmpty { null },
+            poster = v.thumb?.let { "${entry.folder}/$it" },
+            runtimeMin = v.durationMin,
+            isMovie = false,
+            canRemove = true,
+            wide = true,
+            chapters = Chapters.lines(Chapters.clean(v.chapters, v.durationSec)),
+        )
+    }
+
+    /** A long description is cut at [DESCRIPTION_SHOWN] letters with "...". */
+    fun shortDescription(text: String): String =
+        if (text.length <= DESCRIPTION_SHOWN) text else text.take(DESCRIPTION_SHOWN).trimEnd() + "..."
+
     /** "Play", or "Resume from 1:10:05" when started and not finished. */
     fun playLabel(position: Position?, watched: Boolean): String {
         val ms = position?.positionMs ?: 0
@@ -82,4 +113,5 @@ object DetailsMath {
     private fun join(vararg parts: String?): String? = parts.filterNotNull().filter { it.isNotBlank() }.joinToString(" · ").ifEmpty { null }
 
     private const val CAST_SHOWN = 8
+    private const val DESCRIPTION_SHOWN = 1_200
 }

@@ -47,6 +47,10 @@ object TitleLists {
     /** Watchlist titles in the order added (movies and shows); ids no longer on the phone are skipped. */
     fun watchlist(library: Library, ids: List<String>, positions: Map<String, Position>, watched: Map<String, Long>): List<Tile> {
         val shows = Shelves.shows(library).associateBy { it.id }
-        return ids.mapNotNull { id -> library.movie(id)?.let { Browse.movieTile(it, positions, watched) } ?: shows[id] }
+        return ids.mapNotNull { id ->
+            library.movie(id)?.let { Browse.movieTile(it, positions, watched) }
+                ?: library.video(id)?.let { (channel, video) -> Browse.videoTile(channel, video, positions, watched) }
+                ?: shows[id]
+        }
     }
 }

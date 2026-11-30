@@ -13,6 +13,18 @@ enum class SortKey(val label: String) {
     Resolution("Resolution"),
     FileSize("File size"),
     UnwatchedFirst("Unwatched first"),
+
+    /** YouTube only: the day the video (or a channel's newest video) was uploaded. */
+    Upload("Upload date");
+
+    companion object {
+        /** The sorts offered on [tab]'s Sort & Filter screen. */
+        fun forTab(tab: BrowseTab): List<SortKey> = when (tab) {
+            BrowseTab.YOUTUBE -> listOf(Title, Upload, RecentlyAdded, RecentlyWatched, FileSize, UnwatchedFirst)
+            BrowseTab.YT_VIDEOS -> listOf(Title, Upload, RecentlyAdded, RecentlyWatched, Runtime, Resolution, FileSize, UnwatchedFirst)
+            else -> entries - Upload
+        }
+    }
 }
 
 /**
@@ -58,6 +70,7 @@ object Sorting {
         SortKey.Resolution -> item.height
         SortKey.FileSize -> item.bytes
         SortKey.UnwatchedFirst -> item.watchState.ordinal
+        SortKey.Upload -> item.uploadedAt
     }
 
     /** Collection name, then story order inside it. */

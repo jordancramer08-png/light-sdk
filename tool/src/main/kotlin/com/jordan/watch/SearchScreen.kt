@@ -42,7 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Search movies and shows by title, cast or director: every typed word must match, in any
+ * Search movies, shows and YouTube videos by title, cast, director or channel: every typed word must match, in any
  * order, ignoring capitals and accents. The words are typed on the SDK's full-screen
  * keyboard; SEARCH shows the results, tapping the box types again.
  */
@@ -60,11 +60,14 @@ class SearchScreen(sealedActivity: SealedLightActivity) : VolumeKeyScreen<Unit>(
         val watched by WatchLibrary.repositories.playback.watched.collectAsState()
         val removals by WatchLibrary.repositories.removals.ids.collectAsState()
         val typed = query.text.toString()
-        val results by produceState(emptyList<Tile>() to emptyList<Tile>(), state.library, typed, removals) {
+        val results by produceState(Triple(emptyList<Tile>(), emptyList<Tile>(), emptyList<Tile>()), state.library, typed, removals) {
             value = withContext(Dispatchers.Default) {
                 val library = Browse.visible(state.library, removals)
-                Browse.tiles(BrowseTab.MOVIES, library, positions, watched, TabView(), typed) to
-                    Browse.tiles(BrowseTab.TV, library, positions, watched, TabView(), typed)
+                Triple(
+                    Browse.tiles(BrowseTab.MOVIES, library, positions, watched, TabView(), typed),
+                    Browse.tiles(BrowseTab.TV, library, positions, watched, TabView(), typed),
+                    if (typed.isBlank()) emptyList() else Browse.tiles(BrowseTab.YT_VIDEOS, library, positions, watched, TabView(), typed),
+                )
             }
         }
         if (keyboardShown) {
@@ -86,10 +89,10 @@ class SearchScreen(sealedActivity: SealedLightActivity) : VolumeKeyScreen<Unit>(
             BackTopBar("Search", onBack = { goBack() })
             SearchBox(typed)
             val area = Modifier.weight(1f)
-            val (movies, shows) = results
+            val (movies, shows, videos) = results
             when {
                 typed.isBlank() -> Box(area)
-                movies.isEmpty() && shows.isEmpty() -> CenteredMessage("Nothing found.", area)
+                movies.isEmpty() && shows.isEmpty() && videos.isEmpty() -> CenteredMessage("Nothing found.", area)
                 else -> WatchLazyList("search", LIST_ROW_GRID_UNITS, area) {
                     if (movies.isNotEmpty()) {
                         headingRow("Movies")
@@ -98,6 +101,10 @@ class SearchScreen(sealedActivity: SealedLightActivity) : VolumeKeyScreen<Unit>(
                     if (shows.isNotEmpty()) {
                         headingRow("TV")
                         posterList(shows, ::open, keyPrefix = "s:")
+                    }
+                    if (videos.isNotEmpty()) {
+                        headingRow("YouTube")
+                        posterList(videos, ::open, keyPrefix = "y:")
                     }
                 }
             }
@@ -116,7 +123,7 @@ class SearchScreen(sealedActivity: SealedLightActivity) : VolumeKeyScreen<Unit>(
                 .lightClickable(onClickLabel = "Type", onClick = { keyboardShown = true }),
         ) {
             LightText(
-                text = typed.ifEmpty { "Title, actor or director" },
+                text = typed.ifEmpty { "Title, actor, director or channel" },
                 variant = LightTextVariant.Subheading,
                 lighten = typed.isEmpty(),
                 maxLines = 1,

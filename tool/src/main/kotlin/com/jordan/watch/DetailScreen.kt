@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -35,6 +36,7 @@ import com.jordan.watch.ui.HairlineDivider
 import com.jordan.watch.ui.LocalAccent
 import com.jordan.watch.ui.PosterImage
 import com.jordan.watch.ui.ProgressBar
+import com.jordan.watch.ui.SectionHeading
 import com.jordan.watch.ui.ThemedScreen
 import com.thelightphone.sdk.SealedLightActivity
 import com.jordan.watch.ui.VolumeKeyScreen
@@ -67,6 +69,7 @@ class DetailScreen(sealedActivity: SealedLightActivity, private val id: String) 
         val library = state.library
         val details = library.movie(id)?.let(DetailsMath::forMovie)
             ?: library.episode(id)?.let { (show, episode) -> DetailsMath.forEpisode(show, episode) }
+            ?: library.video(id)?.let { (channel, video) -> DetailsMath.forVideo(channel, video) }
 
         ThemedScreen {
             BackTopBar(details?.title ?: "", onBack = { goBack() })
@@ -89,6 +92,7 @@ class DetailScreen(sealedActivity: SealedLightActivity, private val id: String) 
                         details.overview?.let { Paragraph(it) }
                         details.director?.let { Paragraph(it, lighten = true) }
                         details.cast?.let { Paragraph(it, lighten = true) }
+                        if (details.chapters.isNotEmpty()) ChapterList(details.chapters)
                         Spacer(Modifier.height(1f.gridUnitsAsDp()))
                         HairlineDivider()
                         ActionRow(if (watched) "Watched · mark unwatched" else "Mark watched") { toggleWatched(watched) }
@@ -96,7 +100,7 @@ class DetailScreen(sealedActivity: SealedLightActivity, private val id: String) 
                         ActionRow(if (id in watchlist) "On your Watchlist · remove" else "Add to Watchlist") {
                             WatchLibrary.inBackground { WatchLibrary.repositories.watchlist.toggle(id) }
                         }
-                        if (details.isMovie) {
+                        if (details.canRemove) {
                             HairlineDivider()
                             if (id in removals) {
                                 ActionRow("Waiting for the PC to remove it", detail = "Keep") {
@@ -115,9 +119,40 @@ class DetailScreen(sealedActivity: SealedLightActivity, private val id: String) 
         }
     }
 
+    /** A video's chapters, one line each (long lists are cut short; the player has them all). */
+    @Composable
+    private fun ChapterList(lines: List<String>) {
+        Spacer(Modifier.height(0.75f.gridUnitsAsDp()))
+        SectionHeading("Chapters")
+        lines.take(MAX_CHAPTER_LINES).forEach { LightText(text = it, variant = LightTextVariant.Detail, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        if (lines.size > MAX_CHAPTER_LINES) {
+            LightText(text = "and ${lines.size - MAX_CHAPTER_LINES} more", variant = LightTextVariant.Detail, lighten = true)
+        }
+    }
+
+    /** A YouTube video: the thumbnail across the page, then title and facts, then the accent rule. */
+    @Composable
+    private fun WideHeader(details: Details, accent: Color) {
+        Column(Modifier.fillMaxWidth().padding(top = 0.5f.gridUnitsAsDp())) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                PosterImage(Tile(details.id, details.title, "", details.poster, wide = true), Modifier.fillMaxSize(), PosterSize.DETAIL)
+            }
+            Spacer(Modifier.height(0.6f.gridUnitsAsDp()))
+            LightText(text = details.title, variant = LightTextVariant.Subheading, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            details.facts?.let { Line(it) }
+            details.quality?.let { Line(it, lighten = true) }
+        }
+        Spacer(Modifier.height(0.75f.gridUnitsAsDp()))
+        Box(Modifier.fillMaxWidth().height(ACCENT_RULE_PX.designVerticalPxToDp()).background(accent))
+    }
+
     /** Poster on the left, title and facts on the right, an accent rule under both. */
     @Composable
     private fun Header(details: Details, accent: Color) {
+        if (details.wide) {
+            WideHeader(details, accent)
+            return
+        }
         Row(Modifier.fillMaxWidth().padding(top = 0.5f.gridUnitsAsDp())) {
             Box(Modifier.width(POSTER_WIDTH.gridUnitsAsDp()).height((POSTER_WIDTH * 1.5f).gridUnitsAsDp())) {
                 PosterImage(Tile(details.id, details.title, "", details.poster), Modifier.fillMaxSize(), PosterSize.DETAIL)
@@ -160,6 +195,7 @@ class DetailScreen(sealedActivity: SealedLightActivity, private val id: String) 
     private companion object {
         const val POSTER_WIDTH = 9f
         const val ACCENT_RULE_PX = 6f
+        const val MAX_CHAPTER_LINES = 12
     }
 }
 

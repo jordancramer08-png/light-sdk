@@ -27,14 +27,30 @@ data class LibraryItem(
     /** Epoch ms it last played, or 0 if never. */
     val lastWatchedAt: Long = 0,
     val watchState: WatchState = WatchState.Unwatched,
+    /** YouTube: the upload day ("2026-05-01"); sorts as text. */
+    val uploadedAt: String? = null,
+    /** Extra words search matches besides title, director and cast (a video's channel). */
+    val searchText: String = "",
 ) {
     companion object {
+        private fun stateOf(position: Position?, watchedAt: Long?): WatchState = when {
+            watchedAt != null -> WatchState.Watched
+            position != null && position.positionMs > 0 -> WatchState.InProgress
+            else -> WatchState.Unwatched
+        }
+
+        /** A YouTube video; the channel is its "collection", so the Channel filter works. */
+        fun fromVideo(video: YouTubeVideo, channelTitle: String, position: Position?, watchedAt: Long?): LibraryItem =
+            LibraryItem(
+                id = video.id, title = video.title, year = video.uploadDay?.take(4)?.toIntOrNull(),
+                runtimeMin = video.durationMin, collection = channelTitle, height = video.height,
+                bytes = video.bytes, addedAt = video.sentAt, uploadedAt = video.uploadDay,
+                lastWatchedAt = position?.lastPlayedAt ?: 0, watchState = stateOf(position, watchedAt),
+                searchText = channelTitle,
+            )
+
         fun fromMovie(movie: Movie, position: Position?, watchedAt: Long?): LibraryItem {
-            val state = when {
-                watchedAt != null -> WatchState.Watched
-                position != null && position.positionMs > 0 -> WatchState.InProgress
-                else -> WatchState.Unwatched
-            }
+            val state = stateOf(position, watchedAt)
             return LibraryItem(
                 id = movie.id, title = movie.title, year = movie.year, genres = movie.genres,
                 runtimeMin = movie.runtimeMin, rating = movie.rating,

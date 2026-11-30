@@ -35,6 +35,24 @@ data class ShowEntry(
     val episodes: List<EpisodeEntry> = emptyList(),
 )
 
+/** One YouTube video. [folder] is "YouTube/<Channel>/<day - Title (ID)>"; [file] is the video in it. */
+@Serializable
+data class VideoEntry(
+    val folder: String,
+    val file: String,
+    val fingerprint: String,
+    val info: YouTubeVideo,
+)
+
+/** One YouTube channel with its videos, newest upload first. */
+@Serializable
+data class ChannelEntry(
+    val folder: String,
+    val fingerprint: String,
+    val channel: YouTubeChannel,
+    val videos: List<VideoEntry> = emptyList(),
+)
+
 /**
  * The result of the last scan, saved in the app's own files so the library shows at once
  * on launch. [stamp] is [LibraryScanner.stamp] at the time of that scan.
@@ -45,10 +63,11 @@ data class LibraryIndex(
     val stamp: String = "",
     val movies: List<MovieEntry> = emptyList(),
     val shows: List<ShowEntry> = emptyList(),
+    val channels: List<ChannelEntry> = emptyList(),
 ) {
     companion object {
         /** Bump when the entries change meaning, so old saved indexes are thrown away. */
-        const val VERSION = 1
+        const val VERSION = 2
     }
 }
 
@@ -84,11 +103,17 @@ class Library(val index: LibraryIndex = LibraryIndex()) {
 
     val movies: List<MovieEntry> get() = index.movies
     val shows: List<ShowEntry> get() = index.shows
+    val channels: List<ChannelEntry> get() = index.channels
 
     private val moviesById: Map<String, MovieEntry> by lazy { movies.associateBy { it.movie.id } }
     private val showsById: Map<String, ShowEntry> by lazy { shows.associateBy { it.show.id } }
     private val episodesById: Map<String, Pair<ShowEntry, EpisodeEntry>> by lazy {
         shows.flatMap { show -> show.episodes.map { it.episode.id to (show to it) } }.toMap()
+    }
+
+    private val channelsById: Map<String, ChannelEntry> by lazy { channels.associateBy { it.channel.id } }
+    private val videosById: Map<String, Pair<ChannelEntry, VideoEntry>> by lazy {
+        channels.flatMap { channel -> channel.videos.map { it.info.id to (channel to it) } }.toMap()
     }
 
     /** Collections A–Z, each in story order (collectionNumber, then year, then title). */
@@ -104,6 +129,10 @@ class Library(val index: LibraryIndex = LibraryIndex()) {
 
     fun movie(id: String): MovieEntry? = moviesById[id]
     fun show(id: String): ShowEntry? = showsById[id]
+    fun channel(id: String): ChannelEntry? = channelsById[id]
+
+    /** The YouTube video with [id] ("yt/...") and the channel it belongs to. */
+    fun video(id: String): Pair<ChannelEntry, VideoEntry>? = videosById[id]
 
     /** The episode with [id] and the show it belongs to. */
     fun episode(id: String): Pair<ShowEntry, EpisodeEntry>? = episodesById[id]
@@ -117,5 +146,5 @@ class Library(val index: LibraryIndex = LibraryIndex()) {
     /** The video file of a movie or episode, under [root] (/sdcard/Watch). */
     fun videoFile(root: File, folder: String, video: String): File = File(File(root, folder), video)
 
-    val isEmpty: Boolean get() = movies.isEmpty() && shows.isEmpty()
+    val isEmpty: Boolean get() = movies.isEmpty() && shows.isEmpty() && channels.isEmpty()
 }

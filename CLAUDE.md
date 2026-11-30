@@ -111,7 +111,11 @@ broken json falls back to the folder name `YYYY-MM-DD - Title (ID)`; never crash
 
 ## 6. Library screens
 
-- Tabs (bottom bar): **Movies, TV, Collections**. Home opens with **Continue Watching**
+- Tabs (bottom bar): **Movies, TV, Collections, YouTube** (YouTube shows only once a channel is on
+  the phone; it is always a list because thumbnails are 16:9: channels, then a channel's videos
+  newest first, "All videos", the same Sort & Filter + Search as movies, plus the **Upload date**
+  sort and a **Channel** filter; the channel screen has a Speed button = default speed for that
+  channel's unplayed videos). Home opens with **Continue Watching**
   (progress bars), then Recently Added.
 - Poster grid (2 or 3 columns, setting) or list with small poster. Posters decoded downscaled
   (about 240 px grid, 800 px detail), cached to disk by key, loaded off the main thread, small

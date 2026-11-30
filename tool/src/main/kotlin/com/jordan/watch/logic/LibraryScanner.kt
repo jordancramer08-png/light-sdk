@@ -10,7 +10,7 @@ val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "m4v", "mov", "webm")
  * Finds the movies and shows under [root] (/sdcard/Watch) and reads their json, re-reading
  * only titles whose folder, video or json changed since [LibraryIndex] was saved. Folders
  * and files starting with "." are skipped (.state, half-sent ".part" work). Never looks
- * outside Movies/ and TV/. Blocking: run off the main thread.
+ * outside Movies/, TV/ and YouTube/. Blocking: run off the main thread.
  *
  * The readers are parameters only so tests can count how often they run.
  */
@@ -20,9 +20,12 @@ class LibraryScanner(
     private val readMovie: (File, String) -> Movie = MediaJson::readMovie,
     private val readShow: (File) -> Show = MediaJson::readShow,
     private val readEpisode: (File, String) -> Episode = MediaJson::readEpisode,
+    private val readChannel: (File) -> YouTubeChannel = YouTubeJson::readChannel,
+    private val readVideo: (File, String) -> YouTubeVideo = YouTubeJson::readVideo,
 ) {
     private val moviesDir = File(root, "Movies")
     private val tvDir = File(root, "TV")
+    private val youtubeDir = File(root, "YouTube")
 
     /**
      * A cheap fingerprint of the library: last-sync.txt plus every folder's change time (a
@@ -31,7 +34,7 @@ class LibraryScanner(
      */
     fun stamp(): String {
         val sync = AtomicFile.readTextOrNull(lastSyncFile)?.trim().orEmpty()
-        val folders = (folderTimes(moviesDir) + folderTimes(tvDir)).sorted()
+        val folders = (folderTimes(moviesDir) + folderTimes(tvDir) + folderTimes(youtubeDir)).sorted()
         val crc = CRC32().apply { update(folders.joinToString("\n").toByteArray()) }
         return "sync=$sync;folders=${folders.size};crc=${crc.value}"
     }
@@ -40,10 +43,12 @@ class LibraryScanner(
     fun scan(previous: LibraryIndex, stamp: String = stamp()): LibraryIndex {
         val oldMovies = previous.movies.associateBy { it.folder }
         val oldShows = previous.shows.associateBy { it.folder }
+        val oldChannels = previous.channels.associateBy { it.folder }
         return LibraryIndex(
             stamp = stamp,
             movies = scanMovies(oldMovies),
             shows = scanShows(oldShows),
+            channels = scanChannels(oldChannels),
         )
     }
 
@@ -97,6 +102,39 @@ class LibraryScanner(
 
     private fun sortEpisodes(episodes: List<EpisodeEntry>): List<EpisodeEntry> =
         episodes.sortedWith(compareBy({ it.episode.season }, { it.episode.episode }, { it.video }))
+
+    // ---- YouTube: YouTube/<Channel>/<day - Title (ID)>/video.mp4 ----
+
+    private fun scanChannels(old: Map<String, ChannelEntry>): List<ChannelEntry> =
+        subfolders(youtubeDir).mapNotNull { folder -> channelEntry(folder, old[relative(folder)]) }
+            .sortedBy { Sorting.sortTitle(it.channel.title) }
+
+    private fun channelEntry(folder: File, old: ChannelEntry?): ChannelEntry? {
+        val json = File(folder, "channel.json")
+        val print = fingerprint(folder, null, json)
+        val channel = if (old != null && old.fingerprint == print) old.channel else readChannel(folder)
+        val oldVideos = old?.videos.orEmpty().associateBy { it.folder }
+        val videos = subfolders(folder).mapNotNull { videoEntry(it, channel.title, oldVideos[relative(it)]) }
+        if (videos.isEmpty()) return null
+        return ChannelEntry(relative(folder), print, channel, newestFirst(videos))
+    }
+
+    private fun videoEntry(folder: File, channelTitle: String, old: VideoEntry?): VideoEntry? {
+        val json = File(folder, "video.json")
+        if (old != null && fingerprint(folder, File(folder, old.file), json) == old.fingerprint) return old
+        val video = youtubeVideoFile(folder, json) ?: return null
+        return VideoEntry(relative(folder), video.name, fingerprint(folder, video, json), readVideo(folder, channelTitle))
+    }
+
+    /** The file video.json names, if it's there; otherwise the first video file A–Z. */
+    private fun youtubeVideoFile(folder: File, json: File): File? {
+        val named = YouTubeJson.videoFileName(json)?.let { File(folder, it) }
+        if (named != null && named.isFile) return named
+        return videoFiles(folder).firstOrNull()
+    }
+
+    private fun newestFirst(videos: List<VideoEntry>): List<VideoEntry> =
+        videos.sortedWith(compareByDescending<VideoEntry> { it.info.uploadDay ?: "" }.thenBy { Sorting.sortTitle(it.info.title) })
 
     // ---- Files ----
 

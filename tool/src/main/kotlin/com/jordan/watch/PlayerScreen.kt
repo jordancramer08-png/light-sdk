@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -38,6 +40,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import com.jordan.watch.logic.Aspect
 import com.jordan.watch.logic.AspectMode
+import com.jordan.watch.logic.Chapter
+import com.jordan.watch.logic.Chapters
 import com.jordan.watch.logic.Cue
 import com.jordan.watch.logic.NextUp
 import com.jordan.watch.logic.NextUpCountdown
@@ -63,6 +67,7 @@ import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightTheme
 import com.thelightphone.sdk.ui.LightThemeColors
 import com.thelightphone.sdk.ui.LightTouchableProgressBar
+import com.thelightphone.sdk.ui.designVerticalPxToDp
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 import com.thelightphone.sdk.video.DefaultLightVideo
@@ -87,7 +92,8 @@ sealed interface SubtitleChoice {
 data class SidecarTrack(val name: String, val cues: List<Cue>)
 
 /**
- * Full-screen player for one movie or episode, and the next ones after it. The app stays
+ * Full-screen player for one movie, episode or YouTube video, and the next ones after it
+ * (videos have no "next": the chapter buttons and tick marks take their place). The app stays
  * portrait; with [FeatureFlags.ROTATED_PLAYER] on, the rotate button turns the whole player
  * (picture, controls and touches) 90 degrees without stopping it. Position and speed are
  * saved every 10 s while playing and at once on pause, seek, speed change and leaving.
@@ -118,6 +124,9 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
     internal var nowMs by mutableLongStateOf(System.currentTimeMillis())
     private var nextUpStartedAt by mutableStateOf<Long?>(null)
     internal var fileBytes = 0L
+
+    /** The chapters of the YouTube video now open (empty for movies and episodes). */
+    private var chapters by mutableStateOf<List<Chapter>>(emptyList())
 
     override fun willShow() {
         if (started) return
@@ -325,6 +334,13 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
                 PlayerTextButton("+90s") { skipAhead() }
                 PlayerTextButton("Next ›", enabled = next != null) { next?.let(::playId) }
             }
+            if (chapters.isNotEmpty()) {
+                Spacer(Modifier.height(0.5f.gridUnitsAsDp()))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.5f.gridUnitsAsDp())) {
+                    PlayerTextButton("‹ Chapter") { jumpChapter(-1) }
+                    PlayerTextButton("Chapter ›") { jumpChapter(1) }
+                }
+            }
         }
     }
 
@@ -395,11 +411,29 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
+            ChapterTicks(duration)
             Row(Modifier.fillMaxWidth()) {
                 LightText(text = PlayerMath.timeLabel(shownMs), variant = LightTextVariant.Fine)
                 Spacer(Modifier.weight(1f))
                 LightText(text = PlayerMath.remainingLabel(shownMs, duration), variant = LightTextVariant.Fine)
             }
+            Chapters.at(chapters, shownMs)?.takeIf { it.title.isNotBlank() }?.let { OneLine(it.title, LightTextVariant.Fine, lighten = true) }
+        }
+    }
+
+    /** A small tick under the seek bar where each chapter after the first starts. */
+    @Composable
+    private fun ChapterTicks(durationMs: Long) {
+        val ticks = remember(chapters, durationMs) { Chapters.tickFractions(chapters, durationMs) }
+        if (ticks.isEmpty()) return
+        Row(Modifier.fillMaxWidth().height(0.6f.gridUnitsAsDp())) {
+            var last = 0f
+            ticks.forEach { fraction ->
+                Spacer(Modifier.weight((fraction - last).coerceAtLeast(MIN_TICK_GAP)))
+                Box(Modifier.width(3f.designVerticalPxToDp()).fillMaxHeight().background(Color.White))
+                last = fraction
+            }
+            Spacer(Modifier.weight((1f - last).coerceAtLeast(MIN_TICK_GAP)))
         }
     }
 
@@ -500,10 +534,11 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
         }
         val (file, runtimeMin) = found
         fileBytes = file.length()
+        chapters = Chapters.clean(videoInfo()?.chapters.orEmpty(), videoInfo()?.durationSec)
         val saved = playback.position(id)
         val start = if (playback.isWatched(id)) 0L else Resume.startPosition(saved?.positionMs ?: 0, (runtimeMin ?: 0) * 60_000L)
         try {
-            player.setSpeed(Speed.snap(saved?.speed ?: 1f))
+            player.setSpeed(Speed.snap(saved?.speed ?: firstPlaySpeed()))
             player.setSource(file, start)
             player.selectSubtitleTrack(null)
             player.play()
@@ -512,6 +547,21 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
             return
         }
         loadSidecars(file)
+    }
+
+    private fun videoInfo() = WatchLibrary.state.value.library.video(id)?.second?.info
+
+    /** A YouTube video's first-play speed is its channel's setting; everything else starts at 1x. */
+    private fun firstPlaySpeed(): Float {
+        val channel = WatchLibrary.state.value.library.video(id)?.first ?: return 1f
+        return settings.settings.value.channelSpeed(channel.channel.id)
+    }
+
+    /** Next (+1) or previous (-1) chapter. */
+    private fun jumpChapter(direction: Int) {
+        val target = Chapters.jumpTarget(chapters, player.positionMs.value, direction) ?: return
+        player.seekTo(PlayerMath.skip(0, target, player.durationMs.value))
+        save()
     }
 
     /** Reads the .srt files next to the video, off the main thread. A broken one is skipped. */
@@ -641,6 +691,7 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
         val library = WatchLibrary.state.value.library
         library.movie(id)?.let { return File(WatchPaths.root, "${it.folder}/${it.video}") to it.movie.runtimeMin }
         library.episode(id)?.let { (_, e) -> return File(WatchPaths.root, "${e.folder}/${e.video}") to e.episode.runtimeMin }
+        library.video(id)?.let { (_, v) -> return File(WatchPaths.root, "${v.folder}/${v.file}") to v.info.durationMin }
         return null
     }
 
@@ -662,6 +713,7 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
         val library = WatchLibrary.state.value.library
         library.movie(forId)?.let { return it.movie.title }
         library.episode(forId)?.let { (show, e) -> return "${show.show.title} · S${e.episode.season} E${e.episode.episode} · ${e.episode.title}" }
+        library.video(forId)?.let { (channel, v) -> return "${channel.channel.title} · ${v.info.title}" }
         return ""
     }
 
@@ -669,5 +721,6 @@ class PlayerScreen(sealedActivity: SealedLightActivity, startId: String) : Volum
         const val SEEK_SETTLE_MS = 300L
         const val CLOCK_TICK_MS = 1_000L
         const val PINCH_SAVE_DELAY_MS = 600L
+        const val MIN_TICK_GAP = 0.0001f
     }
 }

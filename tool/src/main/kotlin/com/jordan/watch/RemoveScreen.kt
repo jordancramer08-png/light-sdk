@@ -22,7 +22,7 @@ import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 
 /**
- * "Remove from phone" confirmation (the Reader's RemoveScreen style). Watch never deletes
+ * "Remove from phone" confirmation (movies and YouTube videos) (the Reader's RemoveScreen style). Watch never deletes
  * video files itself (CLAUDE.md 4): REMOVE hides the movie at once and asks the PC script
  * to delete it on the next sync. Hands back true once asked; back changes nothing.
  */
@@ -35,7 +35,7 @@ class RemoveScreen(
     @Composable
     override fun Content() {
         val state by WatchLibrary.state.collectAsState()
-        val bytes = state.library.movie(id)?.movie?.bytes
+        val bytes = state.library.movie(id)?.movie?.bytes ?: state.library.video(id)?.second?.info?.bytes
         val size = bytes?.takeIf { it > 0 }?.let { " (" + StorageMath.formatBytes(it) + ")" } ?: ""
         ThemedScreen {
             BackTopBar("Remove", onBack = { goBack() })

@@ -567,5 +567,29 @@ tool code BEFORE any build is installed.
   Tests: `Test-YouTube.ps1` (+5 chapter-length checks) and new `Test-YouTubeSync.ps1` (fake channels,
   dry run: menu, send, resend, remove, source unchanged); both are in `Watch-Run-Tests.cmd`.
   **Not run yet** (no PowerShell in the workspace): Jordan runs `Watch-Run-Tests.cmd`.
-- **Still to do:** 1d phone side (YouTube tab, channel screens, video detail, chapters on the seek
-  bar, default speed per channel, resume/watched, sort/filter/search), then Step 2 and Phone Day.
+- **Step 1d: phone side (code written, build + tests NOT yet run).**
+  - Model: `logic/YouTubeJson.kt` (`YouTubeVideo`, `YouTubeChannel`, `Chapter`, `YouTubeJson` reader with
+    folder-name fallback, `Chapters` sums, `ChannelSpeed`). `LibraryIndex` has `channels`
+    (`ChannelEntry` / `VideoEntry`) and **VERSION 2** (old saved indexes are thrown away and rebuilt).
+    `LibraryScanner` scans `YouTube/<Channel>/<day - Title (ID)>/` with the same fingerprint reuse;
+    the stamp covers `YouTube/`. `Library.channel(id)` / `Library.video(id)`.
+  - Browse: `BrowseTab.YOUTUBE` (channel list) and `BrowseTab.YT_VIDEOS` (all videos, or one channel's).
+    Videos use the same `LibraryItem`, `Filters`, `Sorting`, `Search` as movies: the channel is the
+    "collection" (Channel filter) and is searchable; new sort **Upload date** (`SortKey.forTab`);
+    videos start newest upload first. Tiles are `wide` (16:9 thumbnails, list rows only).
+  - Screens: YouTube tab (appears once a channel is on the phone; Sort & Filter, Search, All videos),
+    `ChannelScreen` (a channel's videos, Sort & Filter, **Speed** button = default speed for that
+    channel's unplayed videos, saved in `.state/settings.json` as `channelSpeeds`), video detail page
+    (`DetailScreen`: wide thumbnail, channel, date, length, description, quality, chapter list, Mark
+    watched, Watchlist, Remove from phone), search includes a YouTube group, Continue Watching and the
+    Watchlist include videos, removal hides videos.
+  - Player: videos open like movies (resume, speed, watched at the end, sidecar `video.en.srt`),
+    **chapter tick marks under the seek bar**, the chapter name under it, and ‹ Chapter / Chapter ›
+    buttons. No Next up for videos (that is Step 2: up-next queue).
+  - Tests: `YouTubeTest.kt` (json, scan, rescan, index version, browse, sort, filter, search, watched,
+    removals, details, chapters, channel speed). Run with `scripts\Watch-Build-And-Test.cmd`
+    (writes `logs\session13-build.log`).
+  - Things only Phone Day can check: the "YouTube" label fits the tab bar next to "Collections";
+    chapter ticks line up with the seek bar; wide thumbnails look right in list rows.
+- **Build and tests for 1d: PASSED** (BUILD SUCCESSFUL, 20 YouTube tests, 0 failures; log in logs\session13-build.log).
+- **Still to do:** Step 2 improvements, then Phone Day.

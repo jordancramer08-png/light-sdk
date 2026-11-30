@@ -42,13 +42,14 @@ class SortFilterScreen(sealedActivity: SealedLightActivity, private val tab: Bro
         val state by WatchLibrary.state.collectAsState()
         val view = prefs.tabView(tab)
         val f = view.filter
+        val isYouTube = tab == BrowseTab.YOUTUBE || tab == BrowseTab.YT_VIDEOS
         val items = remember(state.library) {
             Browse.items(tab, state.library, emptyMap(), emptyMap())
         }
         ThemedScreen {
             BackTopBar("Sort & Filter", onBack = { goBack() })
             LightScrollView(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 1f.gridUnitsAsDp())) {
-                ChoiceSection("Sort by", SortKey.entries, view.sort, { it.label }) { save(view.copy(sort = it)) }
+                ChoiceSection("Sort by", SortKey.forTab(tab), view.sort, { it.label }) { save(view.copy(sort = it)) }
                 ChoiceSection("Order", listOf(true, false), view.ascending, { SortLabels.order(view.sort, it) }) {
                     save(view.copy(ascending = it))
                 }
@@ -58,14 +59,17 @@ class SortFilterScreen(sealedActivity: SealedLightActivity, private val tab: Bro
                 }
                 FilterSection("Show", WatchState.entries, f.watchState, SortLabels::watchState) { filter(view) { f -> f.copy(watchState = it) } }
                 FilterSection("Genre", Filters.genres(items), f.genre, { it }) { filter(view) { f -> f.copy(genre = it) } }
-                FilterSection("Decade", Filters.decades(items), f.decade, SortLabels::decade) { filter(view) { f -> f.copy(decade = it) } }
+                if (!isYouTube) {
+                    FilterSection("Decade", Filters.decades(items), f.decade, SortLabels::decade) { filter(view) { f -> f.copy(decade = it) } }
+                }
                 FilterSection("Content rating", Filters.contentRatings(items), f.contentRating, { it }) {
                     filter(view) { f -> f.copy(contentRating = it) }
                 }
-                if (tab == BrowseTab.MOVIES) {
-                    FilterSection("Collection", Filters.collections(items), f.collection, { it }) { filter(view) { f -> f.copy(collection = it) } }
+                if (tab == BrowseTab.MOVIES || tab == BrowseTab.YT_VIDEOS) {
+                    val heading = if (tab == BrowseTab.YT_VIDEOS) "Channel" else "Collection"
+                    FilterSection(heading, Filters.collections(items), f.collection, { it }) { filter(view) { f -> f.copy(collection = it) } }
                 }
-                if (tab != BrowseTab.TV) {
+                if (tab != BrowseTab.TV && tab != BrowseTab.YOUTUBE) {
                     FilterSection("Quality", Quality.entries, f.quality, { it.label }) { filter(view) { f -> f.copy(quality = it) } }
                 }
                 Spacer(Modifier.height(1f.gridUnitsAsDp()))

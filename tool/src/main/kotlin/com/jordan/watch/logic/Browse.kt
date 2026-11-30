@@ -3,7 +3,15 @@ package com.jordan.watch.logic
 import kotlinx.serialization.Serializable
 
 /** The library tabs that can be sorted and filtered. Saved by [name] in settings.json. */
-enum class BrowseTab { MOVIES, TV, COLLECTIONS }
+enum class BrowseTab {
+    MOVIES, TV, COLLECTIONS,
+
+    /** YouTube channels (the YouTube tab). */
+    YOUTUBE,
+
+    /** YouTube videos: all of them, or one channel's (the channel screen). */
+    YT_VIDEOS,
+}
 
 /** One tab's sort, order and filters, remembered in settings.json. */
 @Serializable
@@ -26,6 +34,10 @@ object Browse {
             BrowseTab.MOVIES -> library.movies.map { LibraryItem.fromMovie(it.movie, positions[it.movie.id], watched[it.movie.id]) }
             BrowseTab.TV -> library.shows.map { showItem(it, positions, watched) }
             BrowseTab.COLLECTIONS -> library.collections.map { collectionItem(it, positions, watched) }
+            BrowseTab.YOUTUBE -> library.channels.map { channelItem(it, positions, watched) }
+            BrowseTab.YT_VIDEOS -> library.channels.flatMap { channel ->
+                channel.videos.map { LibraryItem.fromVideo(it.info, channel.channel.title, positions[it.info.id], watched[it.info.id]) }
+            }
         }
 
     /** Filters, searches ([query] may be blank) and sorts, then makes tiles. */
@@ -36,15 +48,21 @@ object Browse {
         watched: Map<String, Long>,
         view: TabView,
         query: String = "",
+        showChannel: Boolean = true,
     ): List<Tile> {
         val chosen = Sorting.sort(Search.filter(Filters.apply(items(tab, library, positions, watched), view.filter), query), view.sort, view.ascending)
         val others = when (tab) {
-            BrowseTab.MOVIES -> emptyMap()
+            BrowseTab.MOVIES, BrowseTab.YT_VIDEOS -> emptyMap()
             BrowseTab.TV -> Shelves.shows(library).associateBy { it.id }
             BrowseTab.COLLECTIONS -> Shelves.collections(library).associateBy { it.id }
+            BrowseTab.YOUTUBE -> Shelves.channels(library).associateBy { it.id }
         }
         return chosen.mapNotNull { item ->
-            if (tab == BrowseTab.MOVIES) library.movie(item.id)?.let { movieTile(it, positions, watched) } else others[item.id]
+            when (tab) {
+                BrowseTab.MOVIES -> library.movie(item.id)?.let { movieTile(it, positions, watched) }
+                BrowseTab.YT_VIDEOS -> library.video(item.id)?.let { (channel, video) -> videoTile(channel, video, positions, watched, showChannel) }
+                else -> others[item.id]
+            }
         }
     }
 
@@ -56,11 +74,22 @@ object Browse {
         return Shelves.movieTile(entry, id in watched).copy(progress = progress)
     }
 
+    /** A YouTube video tile with its watched tick and, when started, its progress bar. */
+    fun videoTile(channel: ChannelEntry, entry: VideoEntry, positions: Map<String, Position>, watched: Map<String, Long>, showChannel: Boolean = true): Tile {
+        val id = entry.info.id
+        val position = positions[id]?.positionMs ?: 0
+        val progress = if (position > 0 && id !in watched) Resume.progress(position, (entry.info.durationSec ?: 0) * 1000L) else null
+        return Shelves.videoTile(channel, entry, showChannel).copy(progress = progress, watched = id in watched)
+    }
+
     /** The library without titles waiting to be removed by the PC (see [RemovalRepository]). */
     fun visible(library: Library, hidden: Collection<String>): Library {
         if (hidden.isEmpty()) return library
         val gone = hidden.toSet()
-        return Library(library.index.copy(movies = library.movies.filter { it.movie.id !in gone }))
+        val channels = library.channels
+            .map { channel -> channel.copy(videos = channel.videos.filter { it.info.id !in gone }) }
+            .filter { it.videos.isNotEmpty() }
+        return Library(library.index.copy(movies = library.movies.filter { it.movie.id !in gone }, channels = channels))
     }
 
     /** Collection id as used by tiles: "collection:Harry Potter". */
@@ -75,6 +104,22 @@ object Browse {
             id = s.id, title = s.title, year = s.year, genres = s.genres, rating = s.rating,
             contentRating = s.contentRating, cast = s.cast,
             runtimeMin = entry.episodes.sumOf { it.episode.runtimeMin ?: 0 }.takeIf { it > 0 },
+            lastWatchedAt = ids.maxOfOrNull { positions[it]?.lastPlayedAt ?: 0 } ?: 0,
+            watchState = combinedState(ids, positions, watched),
+        )
+    }
+
+    /** A channel: its videos added up. */
+    private fun channelItem(entry: ChannelEntry, positions: Map<String, Position>, watched: Map<String, Long>): LibraryItem {
+        val videos = entry.videos.map { it.info }
+        val ids = videos.map { it.id }
+        return LibraryItem(
+            id = entry.channel.id, title = entry.channel.title,
+            runtimeMin = videos.sumOf { it.durationMin ?: 0 }.takeIf { it > 0 },
+            height = videos.mapNotNull { it.height }.maxOrNull(),
+            bytes = videos.sumOf { it.bytes ?: 0L }.takeIf { it > 0 },
+            addedAt = videos.mapNotNull { it.sentAt }.maxOrNull(),
+            uploadedAt = videos.mapNotNull { it.uploadDay }.maxOrNull(),
             lastWatchedAt = ids.maxOfOrNull { positions[it]?.lastPlayedAt ?: 0 } ?: 0,
             watchState = combinedState(ids, positions, watched),
         )
@@ -114,7 +159,7 @@ object SortLabels {
     fun order(key: SortKey, ascending: Boolean): String {
         val (up, down) = when (key) {
             SortKey.Title, SortKey.Genre, SortKey.Collection -> "A–Z" to "Z–A"
-            SortKey.Year, SortKey.RecentlyAdded, SortKey.RecentlyWatched -> "Oldest first" to "Newest first"
+            SortKey.Year, SortKey.RecentlyAdded, SortKey.RecentlyWatched, SortKey.Upload -> "Oldest first" to "Newest first"
             SortKey.Runtime -> "Shortest first" to "Longest first"
             SortKey.Rating, SortKey.Resolution -> "Lowest first" to "Highest first"
             SortKey.FileSize -> "Smallest first" to "Largest first"

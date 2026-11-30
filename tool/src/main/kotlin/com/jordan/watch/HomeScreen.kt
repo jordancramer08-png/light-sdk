@@ -52,12 +52,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 
-/** The four places at the bottom of the library. */
-enum class Tab(val label: String) { HOME("Home"), MOVIES("Movies"), TV("TV"), COLLECTIONS("Collections") }
+/** The places at the bottom of the library (YouTube only appears once a channel is on the phone). */
+enum class Tab(val label: String) { HOME("Home"), MOVIES("Movies"), TV("TV"), COLLECTIONS("Collections"), YOUTUBE("YouTube") }
 
 /**
- * Watch's library: Home (Continue Watching, then Recently Added) and the Movies, TV and
- * Collections tabs, as a poster grid (2 or 3 columns) or a list with small posters. The
+ * Watch's library: Home (Continue Watching, then Recently Added) and the Movies, TV,
+ * Collections and YouTube tabs (YouTube is always a list: thumbnails are wide), as a poster grid (2 or 3 columns) or a list with small posters. The
  * top bar switches grid/list (left) and opens Settings (right). Under it: Sort & Filter
  * (Watchlist on Home), Search and Surprise me.
  * Without All files access it shows how to grant it, and checks again on every return.
@@ -109,7 +109,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) : VolumeKeyScreen<Unit>(se
                     else -> TabContent(current, library, grid, columns)
                 }
             }
-            TabBar(current) { tab.value = it }
+            TabBar(current, tabsFor(library.library)) { tab.value = it }
         }
     }
 
@@ -134,7 +134,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) : VolumeKeyScreen<Unit>(se
             tiles.second.isEmpty() && browseTab(current)?.let { prefs.tabView(it).filter.isEmpty } == false ->
                 CenteredMessage("Nothing matches these filters.\n\nChange them in Sort & Filter.")
             tiles.second.isEmpty() -> CenteredMessage(emptyTabMessage(current))
-            grid -> WatchLazyList(tag, gridRowGridUnits(columns)) { posterGrid(tiles.second, columns, ::open) }
+            grid && current != Tab.YOUTUBE -> WatchLazyList(tag, gridRowGridUnits(columns)) { posterGrid(tiles.second, columns, ::open) }
             else -> WatchLazyList(tag, LIST_ROW_GRID_UNITS) { posterList(tiles.second, ::open) }
         }
     }
@@ -174,13 +174,12 @@ class HomeScreen(sealedActivity: SealedLightActivity) : VolumeKeyScreen<Unit>(se
             val filters = SortLabels.filterCount(prefs.tabView(tab).filter)
             (if (filters > 0) "Sort & Filter ($filters)" else "Sort & Filter") to { navigateTo({ SortFilterScreen(it, tab) }) }
         }
-        ButtonStrip(
-            listOf(
-                first,
-                "Search" to { navigateTo({ SearchScreen(it) }) },
-                "Surprise me" to { navigateTo({ SurpriseScreen(it) }) },
-            ),
-        )
+        val third: Pair<String, () -> Unit> = if (current == Tab.YOUTUBE) {
+            "All videos" to { navigateTo({ ChannelScreen(it, null) }) }
+        } else {
+            "Surprise me" to { navigateTo({ SurpriseScreen(it) }) }
+        }
+        ButtonStrip(listOf(first, "Search" to { navigateTo({ SearchScreen(it) }) }, third))
     }
 
     private fun browseTab(tab: Tab): BrowseTab? = when (tab) {
@@ -188,16 +187,19 @@ class HomeScreen(sealedActivity: SealedLightActivity) : VolumeKeyScreen<Unit>(se
         Tab.MOVIES -> BrowseTab.MOVIES
         Tab.TV -> BrowseTab.TV
         Tab.COLLECTIONS -> BrowseTab.COLLECTIONS
+        Tab.YOUTUBE -> BrowseTab.YOUTUBE
     }
+
+    private fun tabsFor(library: Library): List<Tab> = Tab.entries.filter { it != Tab.YOUTUBE || library.channels.isNotEmpty() }
 
     /** The tab bar. The chosen tab is underlined and in full color; the others are lighter. */
     @Composable
-    private fun TabBar(current: Tab, onPick: (Tab) -> Unit) {
+    private fun TabBar(current: Tab, tabs: List<Tab>, onPick: (Tab) -> Unit) {
         Row(
             modifier = Modifier.fillMaxWidth().height(3f.gridUnitsAsDp()).padding(horizontal = 1f.gridUnitsAsDp()),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            for (t in Tab.entries) {
+            for (t in tabs) {
                 val chosen = t == current
                 Column(
                     modifier = Modifier.weight(1f).height(3f.gridUnitsAsDp()).lightClickable { onPick(t) },
@@ -225,6 +227,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) : VolumeKeyScreen<Unit>(se
     private fun emptyTabMessage(tab: Tab): String = when (tab) {
         Tab.TV -> "No TV shows yet.\n\nSend some with Watch-Phone-Sync.cmd."
         Tab.COLLECTIONS -> "No collections yet.\n\nMovies in a folder on the PC become a collection."
+        Tab.YOUTUBE -> "No YouTube videos yet.\n\nSend some with Watch-Phone-Sync.cmd (option 7)."
         else -> EMPTY_MESSAGE
     }
 

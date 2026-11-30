@@ -3,7 +3,7 @@ package com.jordan.watch.logic
 import java.text.Normalizer
 
 /**
- * Search over title, cast and director. Every typed word must appear somewhere, in any
+ * Search over title, cast, director (and a video's channel). Every typed word must appear somewhere, in any
  * order, ignoring capitals, accents and apostrophes ("amelie" finds "Amélie",
  * "oceans" finds "Ocean's Eleven").
  */
@@ -32,7 +32,7 @@ object Search {
     private fun words(query: String): List<String> = normalize(query).split(' ').filter { it.isNotEmpty() }
 
     private fun haystack(item: LibraryItem): String =
-        normalize((listOf(item.title, item.director.orEmpty()) + item.cast).joinToString(" "))
+        normalize((listOf(item.title, item.director.orEmpty(), item.searchText) + item.cast).joinToString(" "))
 
     private fun matchesWords(haystack: String, words: List<String>): Boolean = words.all { haystack.contains(it) }
 

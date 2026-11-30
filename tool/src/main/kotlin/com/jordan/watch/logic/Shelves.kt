@@ -12,6 +12,8 @@ data class Tile(
     val poster: String?,
     val progress: Float? = null,
     val watched: Boolean = false,
+    /** A 16:9 picture (a YouTube thumbnail) rather than a 2:3 poster. */
+    val wide: Boolean = false,
 )
 
 /** The library turned into tiles: Home's two shelves and the three tabs. Pure, no Android. */
@@ -28,6 +30,11 @@ object Shelves {
         library.movie(id)?.let { entry ->
             val progress = Resume.progress(positionMs, minutesToMs(entry.movie.runtimeMin))
             return movieTile(entry).copy(progress = progress, detail = timeLeft(positionMs, entry.movie.runtimeMin))
+        }
+        library.video(id)?.let { (channel, entry) ->
+            val ms = (entry.info.durationSec ?: 0) * 1000L
+            return videoTile(channel, entry, showChannel = true)
+                .copy(progress = Resume.progress(positionMs, ms), detail = channel.channel.title + " · " + timeLeft(positionMs, entry.info.durationMin))
         }
         val (show, episode) = library.episode(id) ?: return null
         val e = episode.episode
@@ -72,6 +79,35 @@ object Shelves {
                 poster = posterPath(first.folder, first.movie.poster),
             )
         }
+
+    /** YouTube channels A–Z, each shown with its newest video's thumbnail. */
+    fun channels(library: Library): List<Tile> =
+        library.channels.sortedBy { Sorting.sortTitle(it.channel.title) }.map { channel ->
+            val newest = channel.videos.first()
+            Tile(
+                id = channel.channel.id,
+                title = channel.channel.title,
+                detail = count(channel.videos.size, "video"),
+                poster = newest.info.thumb?.let { "${newest.folder}/$it" },
+                wide = true,
+            )
+        }
+
+    /** One YouTube video: "Channel · 2026-05-01 · 12:05" (the channel only when [showChannel]). */
+    fun videoTile(channel: ChannelEntry, entry: VideoEntry, showChannel: Boolean = true): Tile {
+        val v = entry.info
+        return Tile(
+            id = v.id,
+            title = v.title,
+            detail = listOfNotNull(
+                channel.channel.title.takeIf { showChannel },
+                v.uploadDay,
+                v.durationSec?.takeIf { it > 0 }?.let { DetailsMath.clock(it * 1000L) },
+            ).joinToString(" · "),
+            poster = v.thumb?.let { "${entry.folder}/$it" },
+            wide = true,
+        )
+    }
 
     fun movieTile(entry: MovieEntry, watched: Boolean = false): Tile {
         val m = entry.movie

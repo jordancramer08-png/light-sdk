@@ -40,8 +40,15 @@ data class WatchSettings(
     val pinches: Map<String, Float> = emptyMap(),
     /** Each tab's sort and filters, by [BrowseTab] name. */
     val tabViews: Map<String, TabView> = emptyMap(),
+    /** The speed a YouTube channel's new videos start at, by channel id. */
+    val channelSpeeds: Map<String, Float> = emptyMap(),
 ) {
-    fun tabView(tab: BrowseTab): TabView = tabViews[tab.name] ?: TabView()
+    /** A tab's saved view; videos start newest upload first. */
+    fun tabView(tab: BrowseTab): TabView =
+        tabViews[tab.name] ?: if (tab == BrowseTab.YT_VIDEOS) TabView(sort = SortKey.Upload, ascending = false) else TabView()
+
+    /** The speed for videos of [channelId] that have not been played yet. */
+    fun channelSpeed(channelId: String): Float = Speed.snap(channelSpeeds[channelId] ?: 1f)
 }
 
 /**

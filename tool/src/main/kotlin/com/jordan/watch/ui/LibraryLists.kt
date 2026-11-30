@@ -41,6 +41,10 @@ import com.thelightphone.sdk.ui.lightClickable
 const val LIST_ROW_GRID_UNITS = 5f
 private const val LIST_POSTER_HEIGHT_GRID_UNITS = 4.4f
 
+/** A YouTube thumbnail is 16:9, so its list picture is wider than a 2:3 poster. */
+private const val WIDE_ASPECT = 16f / 9f
+private const val POSTER_ASPECT = 2f / 3f
+
 /** Grid rows: poster (2:3) and one title line, sized for the 1080 px wide screen. */
 fun gridRowGridUnits(columns: Int): Float = if (columns == 2) 19f else 13.5f
 
@@ -124,7 +128,8 @@ fun ListRow(tile: Tile, onOpen: (Tile) -> Unit) {
         modifier = Modifier.fillMaxWidth().height(LIST_ROW_GRID_UNITS.gridUnitsAsDp()).lightClickable { onOpen(tile) },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.height(LIST_POSTER_HEIGHT_GRID_UNITS.gridUnitsAsDp()).width((LIST_POSTER_HEIGHT_GRID_UNITS * 2 / 3).gridUnitsAsDp())) {
+        val aspect = if (tile.wide) WIDE_ASPECT else POSTER_ASPECT
+        Box(Modifier.height(LIST_POSTER_HEIGHT_GRID_UNITS.gridUnitsAsDp()).width((LIST_POSTER_HEIGHT_GRID_UNITS * aspect).gridUnitsAsDp())) {
             PosterImage(tile, Modifier.fillMaxSize())
         }
         Spacer(Modifier.width(0.75f.gridUnitsAsDp()))

@@ -403,9 +403,18 @@ function Get-Library {
             $items = @(Read-Source $root)
             try { Export-Clixml -LiteralPath $cacheFile -InputObject @{ Stamp = $stamp; Items = @(Save-Items $items) } } catch {}
         }
-        foreach ($it in $items) { $all.Add($it) }
+        # Which library (source folder) each title comes from: tag, search words (Session 20)
+        $lib = Get-LibraryName $root
+        $tag = Get-LibraryTag $lib
+        foreach ($it in $items) {
+            Set-ItemProp $it 'Library' $lib
+            Set-ItemProp $it 'LibraryTag' $tag
+            Set-ItemProp $it 'Search' ((Get-Prop $it 'Search') + ' ' + (Fold "$lib $tag"))
+            $all.Add($it)
+        }
         Write-Note ("  {0} - {1} titles/seasons ({2}, {3:N1} s)" -f $root, $items.Count, $how, $watch.Elapsed.TotalSeconds)
     }
+    foreach ($it in $all) { Set-ItemProp $it 'Group' (Get-LibraryGroup $it) }
     $script:OrderReport = @(Set-CollectionOrders $all @(Read-OrderFile $OrdersFile))
     foreach ($r in $script:OrderReport) {
         $np = @($r.NotPlaced).Count
@@ -448,15 +457,122 @@ function Restore-Items($saved) {
 }
 
 # The same title in two places: warn once here; the menu won't let both be picked.
+# The warning names every library holding it; each row says where the OTHER copy is
+# ("[Marvel] Iron Man (2008) ... (also in Movies)"), so the row shows both libraries.
+# DupNote keeps that end of the label (the Library Report reads it).
 function Find-Duplicates($items) {
     $groups = @($items | Group-Object DupKey | Where-Object { $_.Count -gt 1 })
     if ($groups.Count -eq 0) { return }
     Write-Warn2 "  $($groups.Count) title(s) are in more than one place. Only one copy of each can be sent:"
     foreach ($g in $groups) {
-        Write-Warn2 "    $($g.Group[0].Label)"
-        foreach ($it in $g.Group) { Write-Note "      $($it.Source)" }
-        foreach ($it in $g.Group) { $it.Label = "$($it.Label)  (also elsewhere)" }
+        Write-Warn2 "    $($g.Group[0].Label)   (in $(Get-DuplicatePlaces $g.Group))"
+        foreach ($it in $g.Group) { Write-Note "      $(Get-ItemLibrary $it): $($it.Source)" }
+        foreach ($it in $g.Group) {
+            $note = "  (also in $(Get-OtherPlaces $it $g.Group))"
+            Set-ItemProp $it 'DupNote' $note
+            $it.Label = $it.Label + $note
+        }
     }
+}
+
+#--- Which library a title comes from (Session 20) -------------------------
+# "D:\Marvel Entertainment" -> "Marvel Entertainment"
+function Get-LibraryName([string]$root) {
+    $leaf = Split-Path -Leaf $root.TrimEnd('\')
+    if (-not $leaf) { return $root }
+    return $leaf
+}
+
+# Short tag on every row of the list: the first word of the folder name, at most 10 letters.
+#   "Marvel Entertainment" -> "[Marvel]"   "Movies" -> "[Movies]"   "TV" -> "[TV]"
+function Get-LibraryTag([string]$name) {
+    $word = @($name.Trim() -split '\s+')[0]
+    if ($word.Length -gt 10) { $word = $word.Substring(0, 10) }
+    return "[$word]"
+}
+
+# Heading in the list, starting with the library:
+#   "Marvel Entertainment > Phase One (2008-2012)"   "Movies > Single movies"   "TV > Loki (2021)"
+function Get-LibraryGroup($item) {
+    $lib = Get-Prop $item 'Library'
+    if ($item.Kind -eq 'Season') { return "$lib > $($item.ShowName)" }
+    if ($item.Collection) { return "$lib > $($item.Collection)" }
+    return "$lib > Single movies"
+}
+
+# The library name of an item, or its folder when it has none (YouTube).
+function Get-ItemLibrary($item) {
+    $lib = Get-Prop $item 'Library'
+    if ($lib) { return $lib }
+    return (Get-Prop $item 'Root')
+}
+
+# "Movies + Marvel Entertainment", or "Movies (twice)" when both copies are in one library.
+function Get-DuplicatePlaces($group) {
+    $libs = @($group | ForEach-Object { Get-ItemLibrary $_ } | Select-Object -Unique)
+    if ($libs.Count -eq 1) { return "$($libs[0]) (twice)" }
+    return ($libs -join ' + ')
+}
+
+# Where the other copies of a duplicate are: "Movies", or "Movies + TV".
+function Get-OtherPlaces($item, $group) {
+    $others = @($group | Where-Object { $_ -ne $item } | ForEach-Object { Get-ItemLibrary $_ } | Select-Object -Unique)
+    return ($others -join ' + ')
+}
+
+# Before the Send / Pre-convert list: "Which library? 1 = All, 2 = Marvel Entertainment only, ..."
+# Asked only when more than one library has titles. Enter = All. Returns the items to list.
+function Select-Library($items) {
+    $items = @($items)
+    $libs = @($items | ForEach-Object { Get-Prop $_ 'Library' } | Where-Object { $_ } | Sort-Object -Unique)
+    if ($libs.Count -le 1) { return $items }
+    $choices = @('1 = All')
+    for ($i = 0; $i -lt $libs.Count; $i++) { $choices += "$($i + 2) = $($libs[$i]) only" }
+    $question = "  Which library? $($choices -join ', ') (Enter = All)"
+    while ($true) {
+        Write-Host ''
+        Write-Host $question
+        $a = Read-Host '  Choose'
+        if ($null -eq $a) { return $items }
+        $a = $a.Trim()
+        if ($a -eq '' -or $a -eq '1') { Write-Note '  Showing all libraries.'; return $items }
+        if ($a -match '^\d+$' -and [int]$a -ge 2 -and [int]$a -le $libs.Count + 1) {
+            $lib = $libs[[int]$a - 2]
+            $only = @($items | Where-Object { (Get-Prop $_ 'Library') -eq $lib })
+            Write-Note "  Showing $lib only ($($only.Count) titles/seasons)."
+            return $only
+        }
+        Write-Warn2 "  Type a number from 1 to $($libs.Count + 1), or press Enter for All."
+    }
+}
+
+# List order for library titles: by library, then heading (where it first appears), then
+# scan order, so one heading never shows up twice. Other lists keep their order.
+function Get-MenuOrder($items) {
+    $items = @($items)
+    if (@($items | Where-Object { Get-Prop $_ 'Library' }).Count -eq 0) { return $items }
+    $first = @{}
+    $rows = New-Object System.Collections.Generic.List[object]
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        $g = "$(Get-Prop $items[$i] 'Library')|$(Get-Prop $items[$i] 'Group')"
+        if (-not $first.ContainsKey($g)) { $first[$g] = $i }
+        $rows.Add([pscustomobject]@{ Item = $items[$i]; G = $first[$g]; I = $i })
+    }
+    return @($rows | Sort-Object G, I | ForEach-Object { $_.Item })
+}
+
+# Width of the PowerShell window (120 when it can't be read).
+function Get-ScreenWidth {
+    $w = 0
+    try { $w = [int]$Host.UI.RawUI.WindowSize.Width } catch { $w = 0 }
+    if ($w -lt 60) { $w = 120 }
+    return $w
+}
+
+# Cuts text that would wrap onto a second line: "A Very Long Ti..."
+function Limit-Text([string]$text, [int]$room) {
+    if ($room -lt 10 -or $text.Length -le $room) { return $text }
+    return $text.Substring(0, $room - 3) + '...'
 }
 
 function Ensure-TvFolder {
@@ -1316,6 +1432,14 @@ function Write-Totals($items, $info) {
 # $useCap: refuse picks that would go over the 50 GB cap (sending only).
 function Select-Titles($items, $info, [string]$heading = 'Pick what goes to the phone', [bool]$useCap = $true) {
     $filter = ''
+    $original = @($items)               # picked titles are returned in this (scan) order
+    $items = @(Get-MenuOrder $items)
+    # Library tag column ("[Marvel]", "[Movies]", "[TV]"), all the same width so rows line up
+    $tagWidth = 0
+    foreach ($it in $items) { $t = [string](Get-Prop $it 'LibraryTag'); if ($t.Length -gt $tagWidth) { $tagWidth = $t.Length } }
+    $searchHelp = 'Words: search (title, collection)'
+    if ($tagWidth -gt 0) { $searchHelp = 'Words: search (title, collection, library: marvel, movies, tv)' }
+    $screen = Get-ScreenWidth
     while ($true) {
         $shown = @($items)
         if ($filter) {
@@ -1333,21 +1457,24 @@ function Select-Titles($items, $info, [string]$heading = 'Pick what goes to the 
             $mark = '[ ]'; $c = 'Gray'
             if ($it.Selected) { $mark = '[x]'; $c = 'Green' }
             $tag = ''; if ($it.OnPhone -and $useCap) { $tag = '  (on phone)'; if (-not $it.Selected) { $c = 'DarkGray' } }
+            $lib = ''; if ($tagWidth -gt 0) { $lib = ([string](Get-Prop $it 'LibraryTag')).PadRight($tagWidth) + ' ' }
+            # 4 number + 1 + 3 mark + 1 + 9 size + 2 = 20 characters before the tag
+            $label = Limit-Text $it.Label ($screen - 21 - $lib.Length - $tag.Length)
             Write-Host ('{0,4} {1} ' -f ($i + 1), $mark) -NoNewline -ForegroundColor DarkCyan
-            Write-Host ('{0,9}  {1}{2}' -f (Format-Size $it.Bytes), $it.Label, $tag) -ForegroundColor $c
+            Write-Host ('{0,9}  {1}{2}{3}' -f (Format-Size $it.Bytes), $lib, $label, $tag) -ForegroundColor $c
         }
         Write-Host ''
         if ($useCap) { Write-Totals $items $info }
         else { Write-Host ("  Picked: {0} ({1})" -f @($items | Where-Object { $_.Selected }).Count, (Format-Size (Get-SelectedBytes $items))) -ForegroundColor Green }
         Write-Host ''
-        Write-Note '  Numbers pick or un-pick: 3   1,4,7   10-15      Words: search (title, collection)'
+        Write-Note "  Numbers pick or un-pick: 3   1,4,7   10-15      $searchHelp"
         Write-Note '  A = pick all shown   N = un-pick all   S = show picked   C = clear search'
         Write-Note '  D = done, go on      Q = quit'
         $ans = (Read-Host '  Choose').Trim()
         if ($ans -eq '') { continue }
         if ($ans -ieq 'Q') { return @() }
         if ($ans -ieq 'D') {
-            $picked = @($items | Where-Object { $_.Selected })
+            $picked = @($original | Where-Object { $_.Selected })
             if ($picked.Count -eq 0) { Write-Warn2 '  Nothing picked yet.'; continue }
             return $picked
         }
@@ -1378,7 +1505,8 @@ function Select-Titles($items, $info, [string]$heading = 'Pick what goes to the 
                 $twin = @($items | Where-Object { $_.Selected -and (Get-Prop $_ 'DupKey') -eq $key -and $_ -ne $it }) | Select-Object -First 1
             }
             if ($twin) {
-                Write-Bad ("  Not picked: {0} - the same title is already picked from {1}." -f $it.Label, $twin.Source)
+                Write-Bad ("  Not picked: {0} from {1} - the same title is already picked from {2} ({3})." -f `
+                    $it.Label, (Get-ItemLibrary $it), (Get-ItemLibrary $twin), $twin.Source)
                 continue
             }
             $after = $info.Used + (Get-SelectedBytes $items) + $it.Bytes

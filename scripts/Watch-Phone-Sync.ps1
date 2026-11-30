@@ -105,6 +105,7 @@ function Invoke-Send([switch]$YouTube) {
         Write-Step "Reading $($SourceRoots -join ', ') (read only)"
         $items = @(Get-Library)
         Write-Host "  Found $(@($items | Where-Object Kind -eq 'Movie').Count) movies and $(@($items | Where-Object Kind -eq 'Season').Count) TV seasons."
+        $items = @(Select-Library $items)   # "Which library?" when more than one has titles
     }
     if ($items.Count -eq 0) { Write-Warn2 '  Nothing to send.'; return }
 
@@ -171,6 +172,7 @@ function Invoke-Stage {
     Write-Step "Reading $($SourceRoots -join ', ') (read only)"
     $items = @(Get-Library)
     if ($items.Count -eq 0) { Write-Warn2 '  Nothing found.'; return }
+    $items = @(Select-Library $items)   # "Which library?" when more than one has titles
     $picked = @(Select-Titles $items @{ Used = 0.0; Free = $null } 'Pick what to pre-convert on this PC' $false)
     if ($picked.Count -eq 0) { Write-Host '  Nothing picked. Nothing was changed.'; return }
     $quality = Read-Quality

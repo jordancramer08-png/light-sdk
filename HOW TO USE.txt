@@ -128,6 +128,29 @@ Watch-Phone-Sync.cmd
   With no phone it offers to pre-convert (option 6) instead; answer N to stop.
   Its own backups (option 3) go to Documents\Watch-Backups.
 
+  WHICH FOLDER A TITLE COMES FROM (added 30 November 2026):
+    In the send list (option 1) and the pre-convert list (option 6) every
+    line starts with a short tag that says which folder on D: it is in:
+      [Movies]  = D:\Movies
+      [Marvel]  = D:\Marvel Entertainment
+      [TV]      = D:\TV
+    The headings in the list start with the folder too, for example
+      --- Marvel Entertainment > Phase One (2008-2012) ---
+      --- Movies > Star Wars ---
+    To see only ONE folder:
+      1. After you type 1 (or 6) and press Enter, it asks:
+           Which library? 1 = All, 2 = Marvel Entertainment only,
+           3 = Movies only, 4 = TV only (Enter = All)
+      2. Type the number of the folder you want and press Enter.
+         Just pressing Enter shows everything, as before.
+    Or type a word in the list: "marvel" shows only Marvel Entertainment
+    titles, "movies" only D:\Movies. You can add more words, e.g.
+    "marvel iron man".
+    The same film in two folders: the line says where the other copy is,
+    for example  [Movies] Iron Man (2008)  (also in Marvel Entertainment).
+    Only one of the two can be picked; if you try both it tells you which
+    folder the first one came from. What goes to the phone is unchanged.
+
   Option 8, "Remove everything I have already watched":
     What: finds every movie, YouTube video and TV season on the phone that
           you have watched to the end, and offers to delete them to make room.

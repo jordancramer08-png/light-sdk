@@ -904,3 +904,42 @@ goes off, set it back to `false` (the normal player is unchanged).
   All PC tests pass: YouTube 92, YouTubeSync 25, YouTubeSaved 34, CollectionOrder 53,
   RemoveWatched 23, WatchSafe 53, Encoder 15, LibraryTools (rules) 102.
 - **HOW TO USE.txt:** "YouTube videos saved by hand" under Watch-Phone-Sync.
+
+## Session 20 — Show which library each title comes from (2026-11-30)
+
+- **Why:** the send list mixed D:\Movies, D:\Marvel Entertainment and D:\TV with no way to tell
+  them apart (a search for "Iron Man" could show both copies).
+- **Scripts (PC only; no phone-app code changed, so no Gradle build was needed):**
+  - `WatchCommon.ps1`: `Get-Library` gives every title `Library` (the source folder's name),
+    `LibraryTag` (`[Marvel]`, `[Movies]`, `[TV]`; any other folder = the first word of its name,
+    at most 10 letters) and `Group` (the heading, e.g. `Marvel Entertainment > Phase One
+    (2008-2012)`, `Movies > Single movies`, `TV > <Show>`), and adds the library words to
+    `Search`, so typing "marvel" or "movies" narrows the list (same search rules).
+  - `Select-Titles`: a tag column on every row (all tags padded to the same width), headings
+    with the library, rows cut with "..." instead of wrapping (window width, 120 if unknown).
+    Library titles are listed by library, then heading (each heading once), then scan order
+    (`Get-MenuOrder`); picked titles still come back in scan order. Lists without a library
+    (Remove, Remove watched, YouTube) look and work as before.
+  - `Select-Library`: "Which library? 1 = All, 2 = Marvel Entertainment only, 3 = Movies only,
+    4 = TV only (Enter = All)", built from the libraries that have titles, asked only when there
+    are two or more. Used by Send (option 1) and Pre-convert (option 6), not by Remove (2, 8).
+  - Duplicates: the warning before the list names every library holding the title; each row ends
+    with `(also in <other library>)` (its own tag names its library); "Not picked: ... from
+    Marvel Entertainment - the same title is already picked from Movies (<path>)".
+    The ending is kept in `DupNote`; `Watch-Library-Report.ps1` now reads that (Note column:
+    "same title is also in Movies") instead of looking for the old "(also elsewhere)".
+  - Nothing about sending changed: same checks, conversion, 50 GB cap and phone layout.
+- **Proof the phone layout is unchanged:** the scripts from the last commit and the new ones sent
+  the same fake folders (dry run, Original quality): the same 20 files, same video bytes, same json
+  apart from `sentAt`.
+- **Tests:** new `scripts\tests\Test-LibraryTags.ps1` (59 checks: tags, headings, search words,
+  each answer to the library question incl. Enter and a wrong answer, duplicate messages, Remove
+  list unchanged, dry-run send layout, option 6 Movies only, option 2 not asked, Library Report
+  note, fake folders unchanged), added to `Watch-Run-Tests.cmd`. `Test-LibraryTools.ps1` (full
+  mode) now presses Enter at the library question. All PC tests pass: YouTube 92, YouTubeSync 25,
+  YouTubeSaved 34, CollectionOrder 53, RemoveWatched 23, WatchSafe 53, Encoder 15, LibraryTags 59,
+  LibraryTools (rules) 102, LibraryTools (full) 172.
+- **Note for running tests:** started from PowerShell 7, the Windows PowerShell test windows can
+  fail to find `Get-FileHash` (PowerShell 7's module path is inherited). Double-clicking
+  `Watch-Run-Tests.cmd` in File Explorer is not affected.
+- **HOW TO USE.txt:** "Which folder a title comes from" under Watch-Phone-Sync.

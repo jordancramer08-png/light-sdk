@@ -71,9 +71,15 @@ function New-ReportRow($lf, [double]$speed) {
     $group = $null; if ($lf.Kind -eq 'Movie') { $group = $lf.Item.Collection }
     if ($lf.Kind -eq 'Episode') { $group = $lf.Item.Title }
     if (-not $group) { $group = '' }
-    $note = ''; if ($lf.Item.Label -match '\(also elsewhere\)') { $note = 'same title is in another folder too' }
+    # A title found twice ends with "  (also in Movies)" (Find-Duplicates); the report puts that in Note
+    $note = ''; $title = $lf.Label
+    $dup = [string](Get-Prop $lf.Item 'DupNote')
+    if ($dup) {
+        $inner = $dup.Trim(); $note = 'same title is ' + $inner.Substring(1, $inner.Length - 2)   # "same title is also in Movies"
+        if ($title.EndsWith($dup)) { $title = $title.Substring(0, $title.Length - $dup.Length) }
+    }
     return [pscustomobject][ordered]@{
-        Status = $v.Status; Title = ($lf.Label -replace '\s+\(also elsewhere\)$', ''); Source = $root; Kind = $lf.Kind
+        Status = $v.Status; Title = $title; Source = $root; Kind = $lf.Kind
         Group = $group; File = $f.FullName.Substring($root.Length).TrimStart('\'); Type = $f.Extension.TrimStart('.').ToUpperInvariant()
         Picture = $v.Picture; Sound = $v.Sound; Minutes = [math]::Round($v.Duration / 60, 1)
         Bytes = [double]$f.Length; EstBytes = [math]::Round($v.EstBytes); Est720Bytes = [math]::Round($v.Est720Bytes)

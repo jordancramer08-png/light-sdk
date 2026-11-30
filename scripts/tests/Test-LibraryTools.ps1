@@ -280,8 +280,8 @@ if ($RulesOnly -or -not $ffmpeg) {
         Check 'resume: full report again'        (@(Import-Csv $csvPath).Count -eq 8)
 
         Write-Host 'Pre-convert into the staging folder'
-        # 6 = pre-convert, A = all, D = done, 1 = Original, y = create folder, y = start, Q = quit
-        $s1 = Run 'Watch-Phone-Sync.ps1' "6`nA`nD`n1`ny`ny`nQ`n"
+        # 6 = pre-convert, Enter = all libraries, A = all, D = done, 1 = Original, y = create folder, y = start, Q = quit
+        $s1 = Run 'Watch-Phone-Sync.ps1' "6`n`nA`nD`n1`ny`ny`nQ`n"
         $mv = Join-Path $stageDir 'Movies'
         Check 'stage: staging folder made (after asking)' (Test-Path $stageDir)
         Check 'stage: total time estimate shown'  ($s1 -match 'file\(s\) to convert at Original: about .* of converting')
@@ -292,13 +292,13 @@ if ($RulesOnly -or -not $ffmpeg) {
         Check 'stage: Broken refused with a reason' ($s1 -match "Can't use Broken")
         Check 'stage: no .part left'             (@(Get-ChildItem -LiteralPath $stageDir -Recurse -Filter '*.part*').Count -eq 0)
         Check 'stage: keep-awake mentioned'      ($s1 -match 'will not go to sleep' -and $s1 -match 'can sleep again')
-        $s2 = Run 'Watch-Phone-Sync.ps1' "6`nA`nD`n1`nQ`n"
+        $s2 = Run 'Watch-Phone-Sync.ps1' "6`n`nA`nD`n1`nQ`n"
         Check 'stage again: all skipped, nothing to convert' ($s2 -match 'already pre-converted and unchanged' -and $s2 -match 'Nothing to convert')
         # A stop half way: a leftover .part folder and a missing manifest -> redone cleanly
         $gd = Join-Path $mv '_Singles\Gamma (2003)'
         Remove-Item -LiteralPath (Join-Path $gd 'movie.stage.json')
         [void](New-Item -ItemType Directory -Path (Join-Path $gd 'movie.part')); Set-Content (Join-Path $gd 'movie.part\movie.mp4') 'half'
-        $s3 = Run 'Watch-Phone-Sync.ps1' "6`nGamma`nA`nD`n1`ny`nQ`n"
+        $s3 = Run 'Watch-Phone-Sync.ps1' "6`n`nGamma`nA`nD`n1`ny`nQ`n"
         Check 'stage after a stop: redone, .part gone' ((Test-Path (Join-Path $gd 'movie.stage.json')) -and -not (Test-Path (Join-Path $gd 'movie.part')))
         # Not enough room: pretend to need far more than the disk has
         $env:WATCH_ENCODE_SPEED = '2.0'
@@ -306,7 +306,7 @@ if ($RulesOnly -or -not $ffmpeg) {
         Check 'stage: 10 TB would be refused on this disk' (-not $bigCheck)
 
         Write-Host 'Send uses the staged copies'
-        $s4 = Run 'Watch-Phone-Sync.ps1' "1`nBeta`nA`nD`n1`ny`nQ`n"
+        $s4 = Run 'Watch-Phone-Sync.ps1' "1`n`nBeta`nA`nD`n1`ny`nQ`n"
         $sentBeta = Join-Path $dry 'Watch\Movies\_Singles\Beta (2002)\movie.mp4'
         Check 'send: used the pre-converted copy' ($s4 -match 'Using the copy pre-converted')
         Check 'send: same file as staged'         ((Test-Path $sentBeta) -and (Get-Md5 $sentBeta) -eq (Get-Md5 (Join-Path $mv '_Singles\Beta (2002)\movie.mp4')))
@@ -352,10 +352,10 @@ if ($RulesOnly -or -not $ffmpeg) {
         # Session 11c: every menu that uses Select-Titles, picking ONE item by number
         $NoProp = 'cannot be found on this object|PropertyNotFound'
         Write-Host 'Pick one item in each menu (Session 11c)'
-        $p1 = Run 'Watch-Phone-Sync.ps1' "1`nzeta`n1`nD`n1`ny`nQ`n"
+        $p1 = Run 'Watch-Phone-Sync.ps1' "1`n`nzeta`n1`nD`n1`ny`nQ`n"
         Check 'send one: no missing-property error' ($p1 -notmatch $NoProp)
         Check 'send one: Zeta sent'               (Test-Path (Join-Path $dry 'Watch\Movies\_Singles\Zeta (2006)\movie.mp4'))
-        $p2 = Run 'Watch-Phone-Sync.ps1' "6`ndelta`n1`nD`n1`nQ`n"
+        $p2 = Run 'Watch-Phone-Sync.ps1' "6`n`ndelta`n1`nD`n1`nQ`n"
         Check 'pre-convert one: no missing-property error' ($p2 -notmatch $NoProp)
         Check 'pre-convert one: Delta already staged' ($p2 -match 'already pre-converted')
         # pick 1, then 2 (a second pick runs the duplicate check), un-pick all, then pick Beta only
@@ -380,7 +380,7 @@ if ($RulesOnly -or -not $ffmpeg) {
         }
         function Send-Gamma([string]$tag) {
             $env:WATCH_DRY_RUN = Join-Path $base "dry-$tag"; $env:WATCH_STAGING = Join-Path $base "stage-$tag"
-            $o = Run 'Watch-Phone-Sync.ps1' "1`ngamma`n1`nD`n1`ny`nQ`n"
+            $o = Run 'Watch-Phone-Sync.ps1' "1`n`ngamma`n1`nD`n1`ny`nQ`n"
             $v = Join-Path $env:WATCH_DRY_RUN 'Watch\Movies\_Singles\Gamma (2003)\movie.mp4'
             $safe = $false; $sub = -1
             if (Test-Path $v) {

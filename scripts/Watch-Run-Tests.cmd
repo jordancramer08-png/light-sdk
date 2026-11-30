@@ -37,6 +37,10 @@ echo === Encoder test: graphics chip + libx264 fallback (needs ffmpeg, about 2 m
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-Encoder.ps1"
 if errorlevel 1 set FAILED=1
 echo.
+echo === Library tags: which library each title comes from (send part needs ffmpeg) ===
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-LibraryTags.ps1"
+if errorlevel 1 set FAILED=1
+echo.
 echo === Library tools tests (rules only) ===
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-LibraryTools.ps1" -RulesOnly
 if errorlevel 1 set FAILED=1

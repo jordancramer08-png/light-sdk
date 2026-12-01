@@ -68,8 +68,12 @@ data class LightVideoFormat(
 /** A sidecar subtitle file (e.g. movie.en.srt) shown as a selectable track. */
 data class LightSubtitleFile(val file: File, val language: String? = null, val label: String? = null)
 
-/** Why playback failed; a tool shows "Can't play this file". */
-data class LightVideoError(val code: Int, val message: String)
+/**
+ * Why playback failed; a tool shows "Can't play this file". [message] is the error code's name
+ * (e.g. "ERROR_CODE_IO_UNSPECIFIED"); [detail] is the whole story for a log: the code, then
+ * each cause's class and message (e.g. "java.lang.OutOfMemoryError: Failed to allocate ...").
+ */
+data class LightVideoError(val code: Int, val message: String, val detail: String = message)
 
 /**
  * Plays one local video file with ExoPlayer (hardware decoding, audio focus, pauses when
@@ -135,7 +139,7 @@ class LightVideoPlayer internal constructor(context: Context) {
             }
 
             override fun onPlayerErrorChanged(error: PlaybackException?) {
-                _error.value = error?.let { LightVideoError(it.errorCode, it.errorCodeName) }
+                _error.value = error?.let { LightVideoError(it.errorCode, it.errorCodeName, errorDetail(it)) }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -165,6 +169,9 @@ class LightVideoPlayer internal constructor(context: Context) {
             .build()
         _ended.value = false
         _error.value = null
+        // The new file's place at once (not the old file's until the next update); its length when known
+        _positionMs.value = startPositionMs.coerceAtLeast(0L)
+        _durationMs.value = 0L
         player.setMediaItem(item, startPositionMs.coerceAtLeast(0L))
         player.prepare()
     }
@@ -317,6 +324,19 @@ class LightVideoPlayer internal constructor(context: Context) {
     }
 }
 
+/**
+ * The error code and every cause, one per line ("<class>: <message>"), then where the deepest
+ * cause was thrown (a few lines), so a log says what really went wrong.
+ */
+internal fun errorDetail(error: Throwable, code: String? = (error as? PlaybackException)?.let { "${it.errorCodeName} (${it.errorCode})" }): String {
+    val chain = generateSequence(error) { it.cause?.takeIf { cause -> cause !== it } }.take(MAX_CAUSES).toList()
+    val lines = mutableListOf<String>()
+    code?.let { lines += "error: $it" }
+    chain.forEach { lines += "cause: ${it.javaClass.name}: ${it.message.orEmpty()}".trimEnd(' ', ':') }
+    chain.last().stackTrace.take(MAX_FRAMES).forEach { lines += "  at $it" }
+    return lines.joinToString("\n")
+}
+
 /** "2:1" -> (2, 1); anything else -> null. */
 internal fun parseTrackId(id: String): Pair<Int, Int>? {
     val parts = id.split(':')
@@ -352,5 +372,7 @@ private fun Format.toLightVideoFormat(): LightVideoFormat {
 }
 
 private const val POSITION_POLL_MS = 250L
+private const val MAX_CAUSES = 8
+private const val MAX_FRAMES = 6
 private const val MIN_SPEED = 0.25f
 private const val MAX_SPEED = 3.0f

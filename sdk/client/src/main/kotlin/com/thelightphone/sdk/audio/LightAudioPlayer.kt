@@ -91,6 +91,9 @@ class LightAudioPlayer internal constructor(
         player = connectedPlayer
         connectedPlayer.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // The new item's length and position first, so the index never pairs with the old ones
+                updateDuration(connectedPlayer)
+                updatePosition(connectedPlayer)
                 _currentMediaItemIndex.value = if (mediaItem == null) {
                     NO_MEDIA_ITEM
                 } else {

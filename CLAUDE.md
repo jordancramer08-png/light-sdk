@@ -66,7 +66,13 @@ that loads titles, posters and details. The phone app itself is offline and uses
 /sdcard/Watch/TV/<Show>/show.json   poster.jpg
 /sdcard/Watch/TV/<Show>/Season 01/S01E01.<ext>   S01E01.json   (thumb optional)
 /sdcard/Watch/.state/   positions.json watched.json watchlist.json settings.json last-sync.txt
+                        remove-requests.json
 ```
+
+- **Remove from phone** (Session 25; movies, episodes, whole shows, YouTube videos): the app only
+  hides the title and adds its id to `.state/remove-requests.json`. Watch-Phone-Sync lists those
+  still on the phone when it starts (and at option 2), deletes every file after a Y, and takes
+  them off the list. Code: `Get-RemovalPlan` in `scripts\WatchCommon.ps1`.
 
 - **YouTube** (added after v1.0; phone side not built yet): 
   `/sdcard/Watch/YouTube/<Channel>/channel.json` and

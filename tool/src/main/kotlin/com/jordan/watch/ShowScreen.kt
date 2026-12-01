@@ -15,6 +15,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import com.jordan.watch.logic.Browse
 import com.jordan.watch.logic.DetailsMath
 import com.jordan.watch.logic.Tile
 import com.jordan.watch.logic.TitleLists
@@ -35,7 +36,10 @@ import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 
-/** A TV show: poster, facts and overview, Watchlist, then its seasons (with how many are watched). */
+/**
+ * A TV show: poster, facts and overview, Watchlist, Remove from phone (the whole show), then its
+ * seasons (with how many are watched). Episodes waiting to be removed by the PC are left out.
+ */
 class ShowScreen(sealedActivity: SealedLightActivity, private val showId: String) : VolumeKeyScreen<Unit>(sealedActivity) {
 
     @Composable
@@ -43,7 +47,9 @@ class ShowScreen(sealedActivity: SealedLightActivity, private val showId: String
         val state by WatchLibrary.state.collectAsState()
         val watched by WatchLibrary.repositories.playback.watched.collectAsState()
         val watchlist by WatchLibrary.repositories.watchlist.ids.collectAsState()
-        val show = state.library.show(showId)
+        val removals by WatchLibrary.repositories.removals.ids.collectAsState()
+        val library = Browse.visible(state.library, removals)
+        val show = library.show(showId)
         ThemedScreen {
             BackTopBar(show?.show?.title ?: "", onBack = { goBack() })
             if (show == null) {
@@ -78,8 +84,12 @@ class ShowScreen(sealedActivity: SealedLightActivity, private val showId: String
                     ActionRow(if (showId in watchlist) "On your Watchlist · remove" else "Add to Watchlist") {
                         WatchLibrary.inBackground { WatchLibrary.repositories.watchlist.toggle(showId) }
                     }
+                    HairlineDivider()
+                    ActionRow("Remove show from phone") {
+                        navigateTo({ RemoveScreen(it, showId, s.title, wholeShow = true) }) { removed -> if (removed) goBack() }
+                    }
                     SectionHeading("Seasons")
-                    val seasons = TitleLists.seasons(state.library, show, watched)
+                    val seasons = TitleLists.seasons(library, show, watched)
                     seasons.forEachIndexed { i, row ->
                         ActionRow(row.label, detail = row.detail) { navigateTo({ SeasonScreen(it, showId, row.season) }) }
                         if (i != seasons.lastIndex) HairlineDivider()

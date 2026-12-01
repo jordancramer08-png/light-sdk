@@ -116,9 +116,11 @@ class WatchlistRepository(private val store: StateStore) {
 }
 
 /**
- * "Remove from phone" requests. The app never deletes video files (CLAUDE.md 4); it lists
- * the ids in .state/remove-requests.json, hides them from the library at once, and the
- * PC script deletes them on the next sync (keeping watched marks and positions).
+ * "Remove from phone" requests (movies, episodes, whole shows, YouTube videos). The app never
+ * deletes video files (CLAUDE.md 4); it lists the ids in .state/remove-requests.json and hides
+ * them from the library at once. The files stay until Watch-Phone-Sync.cmd runs with the phone
+ * plugged in: it lists them, asks, deletes every file (all parts) and takes the ids off the list
+ * (keeping watched marks and positions).
  */
 class RemovalRepository(private val store: StateStore) {
 

@@ -29,6 +29,10 @@ echo === Remove-watched test ===
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-RemoveWatched.ps1"
 if errorlevel 1 set FAILED=1
 echo.
+echo === Titles removed in the Watch app: movies, episodes, whole shows, YouTube, in parts ===
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-AppRemovals.ps1"
+if errorlevel 1 set FAILED=1
+echo.
 echo === Watch-safe rules tests ===
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-WatchSafe.ps1"
 if errorlevel 1 set FAILED=1

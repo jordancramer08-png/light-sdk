@@ -29,6 +29,12 @@
 #  list shows its smaller size with "(shrunk copy)" (Session 22).
 #  Pre-convert lists the YouTube videos too (Session 23).
 #
+#  Removed in the app (Session 25): "Remove from phone" in Watch only hides a
+#  title and lists it in .state/remove-requests.json. Each time the phone is
+#  connected (and at the start of option 2) this lists those still on the
+#  phone with their size and deletes them after a Y (every part, the whole
+#  folder), then takes them off that list. Watched marks and positions stay.
+#
 #  Long videos (Session 23): a video longer than 5 hours, or whose MP4 index
 #  is over 20 MB, goes to the phone in parts of about 2 hours (no
 #  re-encoding; video.part01.mp4 ...). The app plays them as one video.
@@ -61,6 +67,8 @@ function Show-WhatItDoes {
     Write-Host '       you pick titles (50 GB cap; one copy of a title found twice) and a'
     Write-Host '       quality; it fixes what the phone cannot play (on copies in TEMP),'
     Write-Host '       adds posters and details from TMDB, and copies them to /sdcard/Watch.'
+    Write-Host '    Titles you removed in the Watch app ("Remove from phone") are listed first,'
+    Write-Host '       with the space they use; they are deleted only after you say Y.'
     Write-Host '    2. Remove: deletes titles you pick from the phone. Watched marks and'
     Write-Host '       positions are kept.'
     Write-Host '    3. Backup / 4. Restore: copies Watch''s saved places (.state) to and'
@@ -307,7 +315,80 @@ function Remove-Picked($picked) {
     Write-Good ("  Done: {0} freed." -f (Format-Size $bytes))
 }
 
+#--- Titles removed in the Watch app ---------------------------------------
+# "Remove from phone" in the app only hides a title and lists it in .state/remove-requests.json.
+# Every time the phone is connected (and at the start of option 2) this lists the ones still on
+# the phone with their size, asks, deletes every file of each (all parts), and takes them off the
+# app's list. Watched marks and positions stay. Saying N changes nothing; it asks again next time.
+
+# Deletes one title of Get-RemovalPlan from the phone.
+function Remove-PlannedTitle($it) {
+    if ($it.Folder) {
+        Remove-Target $it.Folder
+        if ($it.Kind -ne 'Show') { Remove-EmptyParent $it.Folder }   # empty collection / channel
+    } elseif ($it.WholeSeason) {
+        Remove-Target $it.Season
+        Remove-EmptyParent $it.Season                                # a show with no season left goes
+    } else {
+        Remove-PhoneFiles $it.Files
+    }
+}
+
+function Invoke-AppRemovals {
+    try {
+        $ids = Get-RemovalRequests
+        if ($null -eq $ids) {
+            Write-Warn2 "  Watch's list of titles removed on the phone (.state/$RemovalsName) could not be read. Nothing was deleted."
+            return
+        }
+        if ($ids.Count -eq 0) { return }
+        Write-Step 'Titles you removed in the Watch app ("Remove from phone")'
+        $plan = Get-RemovalPlan $ids (Get-PhoneFiles)
+        foreach ($id in $plan.Gone) { Write-Note "  Already gone from the phone: $id" }
+        if ($plan.Items.Count -eq 0) {
+            if (Clear-RemovalRequests $plan.Gone) { Write-Note '  Nothing of them is left on the phone. Watch''s list is cleared.' }
+            return
+        }
+        Write-Title 'Removed in the Watch app, but still on the phone'
+        $bytes = 0.0
+        foreach ($it in $plan.Items) { Write-Host ('  {0,9}  {1}' -f (Format-Size $it.Bytes), $it.Label); $bytes += $it.Bytes }
+        Write-Host ''
+        Write-Host ("  Deleting these {0} frees {1} on the phone." -f $plan.Items.Count, (Format-Size $bytes))
+        Write-Note '  Every file of each goes: the video (every part), details, pictures and subtitles.'
+        Write-Note '  Watched marks and positions stay, so a title sent again resumes where you stopped.'
+        Write-Note '  The files on this PC are not touched.'
+        if (-not (Read-YesNo ("  Delete these {0} from the phone now?" -f $plan.Items.Count))) {
+            Write-Host '  Nothing was deleted. They stay hidden in Watch and still use space on the phone.'
+            Write-Host '  You are asked again the next time you run this (or choose 2 Remove).'
+            return
+        }
+        if (-not $DryRoot) {
+            Write-Note '  Closing Watch on the phone first (it may be playing one of them).'
+            [void](Invoke-Phone "am force-stop $AppPackage")
+        }
+        foreach ($it in $plan.Items) { Remove-PlannedTitle $it }
+        # Only what is really gone comes off the list; anything still there is asked about next time.
+        $after = Get-RemovalPlan $ids (Get-PhoneFiles)
+        $left = @($after.Items | ForEach-Object { $_.Id } | Select-Object -Unique)
+        $done = @($ids | Where-Object { $left -cnotcontains $_ })
+        $cleared = Clear-RemovalRequests $done
+        Write-LastSync
+        $freed = 0.0
+        foreach ($it in $plan.Items) {
+            if ($left -ccontains $it.Id) { Write-Bad "  Could not delete: $($it.Label)" }
+            else { Write-Good "  Removed: $($it.Label)"; $freed += $it.Bytes }
+        }
+        if ($left.Count -gt 0) { Write-Warn2 '  What could not be deleted stays on Watch''s list; you are asked again next time.' }
+        if (-not $cleared) { Write-Warn2 "  Watch's list (.state/$RemovalsName) could not be updated; next time the deleted ones show as already gone." }
+        Write-Good ("  Done: {0} freed." -f (Format-Size $freed))
+    } catch {
+        Write-Bad "  Deleting the titles removed in Watch stopped: $($_.Exception.Message)"
+        Write-Note '  Watch''s list was left as it was; you are asked again next time.'
+    }
+}
+
 function Invoke-Remove {
+    Invoke-AppRemovals
     Write-Step 'Looking at what is on the phone'
     $items = @(Get-TargetItems)
     if ($items.Count -eq 0) { Write-Host '  Nothing is on the phone yet.'; return }
@@ -438,6 +519,7 @@ function Main {
         return
     }
 
+    Invoke-AppRemovals      # titles removed in the Watch app: listed, and deleted only after a Y
     while ($true) {
         switch (Read-MainChoice) {
             '1' { Invoke-Send }

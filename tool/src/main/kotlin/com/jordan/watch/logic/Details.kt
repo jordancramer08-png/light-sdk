@@ -19,8 +19,10 @@ data class Details(
     val poster: String?,
     val runtimeMin: Int?,
     val isMovie: Boolean,
-    /** The page offers "Remove from phone" (movies and YouTube videos). */
-    val canRemove: Boolean = isMovie,
+    /** The page offers "Remove from phone" (every title: movie, episode, YouTube video). */
+    val canRemove: Boolean = true,
+    /** The name on the Remove screen: an episode also names its show ("Bluey · S1 E1 · The Pilot"). */
+    val fullTitle: String = title,
     /** The picture is a 16:9 thumbnail (YouTube), shown across the page. */
     val wide: Boolean = false,
     /** "1:05  Chapter name" lines; empty for most titles. */
@@ -61,6 +63,7 @@ object DetailsMath {
             poster = e.still?.let { "${entry.folder}/$it" } ?: show.show.poster?.let { "${show.folder}/$it" },
             runtimeMin = e.runtimeMin,
             isMovie = false,
+            fullTitle = "${show.show.title} · S${e.season} E${e.episode} · ${e.title}",
         )
     }
 
@@ -79,7 +82,6 @@ object DetailsMath {
             poster = v.thumb?.let { "${entry.folder}/$it" },
             runtimeMin = v.durationMin,
             isMovie = false,
-            canRemove = true,
             wide = true,
             chapters = Chapters.lines(Chapters.clean(v.chapters, v.durationSec)),
         )

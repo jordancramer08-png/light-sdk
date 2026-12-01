@@ -82,14 +82,21 @@ object Browse {
         return Shelves.videoTile(channel, entry, showChannel).copy(progress = progress, watched = id in watched)
     }
 
-    /** The library without titles waiting to be removed by the PC (see [RemovalRepository]). */
+    /**
+     * The library without titles waiting to be removed by the PC (see [RemovalRepository]):
+     * movies, YouTube videos, episodes and whole shows. A show or channel with nothing left goes too.
+     */
     fun visible(library: Library, hidden: Collection<String>): Library {
         if (hidden.isEmpty()) return library
         val gone = hidden.toSet()
+        val shows = library.shows
+            .filter { it.show.id !in gone }
+            .map { show -> if (show.episodes.none { it.episode.id in gone }) show else show.copy(episodes = show.episodes.filter { it.episode.id !in gone }) }
+            .filter { it.episodes.isNotEmpty() }
         val channels = library.channels
             .map { channel -> channel.copy(videos = channel.videos.filter { it.info.id !in gone }) }
             .filter { it.videos.isNotEmpty() }
-        return Library(library.index.copy(movies = library.movies.filter { it.movie.id !in gone }, channels = channels))
+        return Library(library.index.copy(movies = library.movies.filter { it.movie.id !in gone }, shows = shows, channels = channels))
     }
 
     /** Collection id as used by tiles: "collection:Harry Potter". */

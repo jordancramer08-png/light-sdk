@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import com.jordan.watch.logic.Browse
 import com.jordan.watch.logic.TitleLists
 import com.jordan.watch.storage.WatchLibrary
 import com.jordan.watch.ui.BackTopBar
@@ -27,10 +28,12 @@ class SeasonScreen(
         val state by WatchLibrary.state.collectAsState()
         val positions by WatchLibrary.repositories.playback.positions.collectAsState()
         val watched by WatchLibrary.repositories.playback.watched.collectAsState()
-        val show = state.library.show(showId)
+        val removals by WatchLibrary.repositories.removals.ids.collectAsState()
+        val library = Browse.visible(state.library, removals)
+        val show = library.show(showId)
         ThemedScreen {
             BackTopBar(listOfNotNull(show?.show?.title, TitleLists.seasonName(season)).joinToString(" · "), onBack = { goBack() })
-            val tiles = show?.let { TitleLists.episodes(state.library, it, season, positions, watched) }.orEmpty()
+            val tiles = show?.let { TitleLists.episodes(library, it, season, positions, watched) }.orEmpty()
             if (tiles.isEmpty()) {
                 CenteredMessage("No episodes here.", Modifier.weight(1f))
             } else {

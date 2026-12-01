@@ -1205,3 +1205,55 @@ CollectionOrder 53, RemoveWatched 23, WatchSafe 53, Encoder 15, LibraryTags 59, 
 PartsEveryCase 110, LibraryTools rules 104; `logs\session24-pc-tests.log`). LibraryTools full mode (sends end to end): 174 passed.
 `.\gradlew.bat :tool:testDebugUnitTest :tool:assembleDebug` **PASSED** (161 tests, 0 failures;
 `logs\session24-build.log`). No app code changed (tests only), so no new APK is needed for this session.
+
+## Session 25 — Titles removed in the app are really deleted (2026-12-01)
+
+Jordan: "Remove from phone" said the file is deleted at the next Watch-Phone-Sync, but no PC script did it
+(found in Session 24). Make the PC delete every title removed in the app (movies, episodes, whole shows,
+YouTube videos, also in parts), ask first, keep watched marks and positions, clear the record, and make the
+app's message true. Phone not touched.
+
+**How it worked before:** REMOVE (movies and YouTube videos only) added the id to
+`.state/remove-requests.json` and hid the title everywhere in the app. Nothing read that file, so the files
+stayed on the phone, counted against the 50 GB, and could not be un-hidden (every list hides them).
+
+**PC (`WatchCommon.ps1`, after "watched titles"; `Watch-Phone-Sync.ps1`):**
+- `Invoke-AppRemovals` runs right after the phone connects (before the menu) and again at the start of
+  option 2. No list or an empty one = nothing shown. It copies the list over with `adb pull` (accents arrive
+  exactly), lists every title still on the phone with its size ("(in 3 parts)" for a video in parts), says
+  "Deleting these N frees X on the phone." and asks Y/N. N changes nothing (asked again next time).
+- `Get-RemovalPlan` turns ids into phone paths, using only paths found on the phone (one `find ... du -k`
+  listing, with an end marker so a failed listing stops instead of looking empty): movie
+  `Movies/<id>` folder; YouTube `yt/<id>` = the folder ending "(<id>)"; whole show `TV/<id>`; episode
+  `Show/S01E01` = every file in that show's season folder starting "S01E01." (video, parts, json, still,
+  subtitles; S01E10 and "Show A2" are not touched). A season left with no video goes whole, a show left with
+  no season goes, an emptied collection or channel goes. An episode of a show removed whole is part of the
+  show. Ids with `..`, backslashes or empty pieces are never used.
+- After Y: closes Watch on the phone (`am force-stop`, it may be playing one), deletes, lists the phone again
+  and takes off the list only what is really gone (plus ids already gone); anything still there stays for
+  next time. The list is read again before writing, so a title removed on the phone meanwhile stays on it.
+  Written atomically (`.part`, then rename). `last-sync.txt` updated so the app rescans. `.state` otherwise
+  untouched (watched marks, positions kept).
+
+**App (needs a new install):**
+- Remove screen: new text (`logic/RemovalText.kt`): "It disappears from Watch now, but its files stay on the
+  phone and use space until you plug the phone into the PC and run Watch-Phone-Sync.cmd. It lists them and
+  asks before deleting." The text now scrolls if it does not fit.
+- "Remove from phone" also on episodes (named "Show · S1 E2 · Title" on the confirm screen) and on a show's
+  page ("Remove show from phone", every episode). `Browse.visible` hides removed episodes and shows (a show
+  with nothing left goes); the show and season pages and Next up now use it too.
+
+**Tests:** new `scripts\tests\Test-AppRemovals.ps1` (85 checks, PowerShell only, in `Watch-Run-Tests.cmd`):
+dry run with every case (movie, movie in parts, last film of a collection, accented title, episode, episode in
+parts, last episode of a season, last of a show, whole show with parts, YouTube video, YouTube in parts with its
+channel), look-alike names that must stay, N, Y, run twice, only-gone ids, a broken list, option 2; and the
+phone-only code against a pretend phone (file list, quoted `rm -f`, pull, clearing, no answer = stop). App:
+`RemovalTest` (5).
+
+**Results:** `Watch-Run-Tests.cmd`: ALL TESTS PASSED (YouTube 92, YouTubeSync 25, YouTubeSaved 34,
+CollectionOrder 53, RemoveWatched 23, AppRemovals 85, WatchSafe 53, Encoder 15, LibraryTags 59, ShrinkVideo 88,
+LongVideos 83, PartsEveryCase 110, LibraryTools rules 104; `logs\session25-pc-tests.log`). LibraryTools full
+mode: 174 passed. `.\gradlew.bat :tool:testDebugUnitTest :tool:assembleDebug` **PASSED** (166 tests, 0 failures;
+`logs\session25-build.log`). **App code changed: a new APK is needed** (Rebuild App.cmd, then Install on
+Phone.cmd). Install it before relying on the new message; the PC side works with the app already on the phone
+(its removal list has the same format).

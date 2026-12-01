@@ -166,6 +166,19 @@ Watch-Phone-Sync.cmd
       5. It shows what will be deleted and how much space comes back.
          Type Y and press Enter to delete, or N to change nothing.
 
+  TITLES YOU REMOVED ON THE PHONE (added 1 December 2026):
+    "Remove from phone" in Watch (on a movie, an episode, a show's page or a
+    YouTube video) only HIDES the title. Its files stay on the phone and still
+    count against the 50 GB until the PC deletes them:
+      1. Plug in and unlock the phone.
+      2. Double-click "Watch-Phone-Sync.cmd".
+      3. Before the menu it lists what you removed in Watch, with the space
+         each one uses and the total it frees.
+      4. Type Y and press Enter to delete them all (every part of a long
+         video, its pictures and subtitles). Type N to keep them for now;
+         they stay hidden and it asks again next time (or choose 2).
+    Watched marks and saved places are kept. Nothing on D: is touched.
+
   YOUTUBE VIDEOS SAVED BY HAND (added 30 November 2026):
     What: sometimes JDownloader can't get a video ("Video unavailable").
           Then you can save it with the YTDown.com website instead. Watch

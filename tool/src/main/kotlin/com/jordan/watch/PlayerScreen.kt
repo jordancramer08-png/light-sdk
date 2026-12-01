@@ -40,6 +40,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import com.jordan.watch.logic.Aspect
 import com.jordan.watch.logic.AudioOnly
+import com.jordan.watch.logic.Browse
 import com.jordan.watch.logic.AspectMode
 import com.jordan.watch.logic.Chapter
 import com.jordan.watch.logic.Chapters
@@ -981,7 +982,7 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
      * (Release or Story) and may cross between films and seasons; otherwise the next episode of the show.
      */
     private fun neighbours(): Pair<String?, String?> {
-        val library = WatchLibrary.state.value.library
+        val library = Browse.visible(WatchLibrary.state.value.library, WatchLibrary.repositories.removals.ids.value)
         if (CollectionOrders.isInCollection(library, id)) {
             val order = settings.settings.value.chosenCollectionOrder
             return CollectionOrders.step(library, id, order, -1) to CollectionOrders.step(library, id, order, +1)

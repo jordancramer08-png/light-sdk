@@ -80,7 +80,7 @@ class StateStore(private val dir: File) {
     fun loadWatchlist(): List<String> = read(WATCHLIST, watchlistSerializer) ?: emptyList()
     fun saveWatchlist(ids: List<String>) = write(WATCHLIST, watchlistSerializer, ids)
 
-    /** Movie ids Jordan chose "Remove from phone" for; the PC script deletes them next sync. */
+    /** Title ids Jordan chose "Remove from phone" for; Watch-Phone-Sync deletes them after asking. */
     fun loadRemovals(): List<String> = read(REMOVALS, watchlistSerializer) ?: emptyList()
     fun saveRemovals(ids: List<String>) = write(REMOVALS, watchlistSerializer, ids)
 

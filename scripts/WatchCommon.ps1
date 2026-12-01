@@ -778,6 +778,213 @@ function Find-WatchedItems($items, $watched, $seasons) {
     return $out
 }
 
+# --- titles removed in the Watch app ("Remove from phone") ---------------
+# The app never deletes video files. "Remove from phone" hides the title at once and adds its id
+# to .state/remove-requests.json (a JSON list of ids). Watch-Phone-Sync reads that list when the
+# phone is connected, shows what is still on the phone, asks, deletes, and takes the deleted ids
+# off the list. Ids: movie "Collection/Title (Year)", episode "Show/S01E01", whole show "Show",
+# YouTube video "yt/<video id>".
+$RemovalsName = 'remove-requests.json'
+
+# A .state file copied to the PC first (adb pull), so names with accents arrive exactly as the app
+# wrote them. Returns its text, '' when the file is not there, or $null when it could not be read.
+function Read-StateFileExact([string]$name) {
+    if ($DryRoot) {
+        $p = Join-Path $DryRoot ".state\$name"
+        if (Test-Path -LiteralPath $p) { return [IO.File]::ReadAllText($p) }
+        return ''
+    }
+    $there = Invoke-Phone ("if ls " + (Q "$PhoneRoot/.state/$name") + " >/dev/null 2>&1; then echo yes; else echo no; fi")
+    if ($there.Out -contains 'no') { return '' }
+    if (-not ($there.Out -contains 'yes')) { return $null }      # the phone did not answer
+    if (-not (Test-Path -LiteralPath $WorkDir)) { [void](New-Item -ItemType Directory -Path $WorkDir -Force) }
+    $local = Join-Path $WorkDir "state-$name"
+    $r = Invoke-Adb pull "$PhoneRoot/.state/$name" $local
+    if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $local)) { return $null }
+    $text = [IO.File]::ReadAllText($local)
+    Remove-Item -LiteralPath $local -Force
+    return $text
+}
+
+# The ids in a remove-requests.json text (each once, in order). Empty text = empty list;
+# a broken file = $null, so nothing is deleted on a guess.
+function ConvertFrom-RemovalJson([string]$text) {
+    $ids = New-Object System.Collections.Generic.List[string]
+    if (-not $text -or -not $text.Trim()) { return ,$ids }
+    try { $o = $text | ConvertFrom-Json } catch { return $null }
+    foreach ($x in $o) {
+        if ($x -isnot [string]) { return $null }
+        if ($x -and -not $ids.Contains($x)) { $ids.Add($x) }
+    }
+    return ,$ids
+}
+
+# A list of ids as the app writes it: ["a","b"]
+function ConvertTo-RemovalJson($ids) {
+    $parts = @(@($ids) | Where-Object { $_ } | ForEach-Object { ConvertTo-Json -InputObject ([string]$_) -Compress })
+    return '[' + ($parts -join ',') + ']'
+}
+
+# The app's list of removed titles: a list of ids (maybe empty), or $null when it can't be read.
+function Get-RemovalRequests {
+    $text = Read-StateFileExact $RemovalsName
+    if ($null -eq $text) { return $null }
+    $ids = ConvertFrom-RemovalJson $text
+    if ($null -eq $ids) { return $null }
+    return ,$ids
+}
+
+# Takes $done off the app's list (read again first, so an id added on the phone meanwhile stays).
+function Clear-RemovalRequests($done) {
+    $done = @($done)
+    if ($done.Count -eq 0) { return $true }
+    $now = Get-RemovalRequests
+    if ($null -eq $now) { return $false }
+    $keep = @($now | Where-Object { $done -cnotcontains $_ })
+    if ($keep.Count -eq $now.Count) { return $true }
+    Send-Text (ConvertTo-RemovalJson $keep) '.state' $RemovalsName
+    return $true
+}
+
+# Every file under Movies, TV and YouTube on the phone (or the dry-run folder): @{ Rel; Bytes }.
+# Throws when the phone did not answer, so a failed listing never looks like "nothing there".
+function Get-PhoneFiles {
+    $out = New-Object System.Collections.Generic.List[object]
+    if ($DryRoot) {
+        foreach ($top in @('Movies', 'TV', 'YouTube')) {
+            $p = Join-Path $DryRoot $top
+            if (-not (Test-Path -LiteralPath $p)) { continue }
+            foreach ($f in (Get-ChildItem -LiteralPath $p -Recurse -File -Force)) {
+                $rel = "$top/" + $f.FullName.Substring($p.Length + 1).Replace('\', '/')
+                $out.Add([pscustomobject]@{ Rel = $rel; Bytes = [double]$f.Length })
+            }
+        }
+        return ,$out
+    }
+    $r = Invoke-Phone "cd $PhoneRoot && (find Movies TV YouTube -type f -exec du -k {} + 2>/dev/null; echo LIST-END)"
+    if (-not ($r.Out -contains 'LIST-END')) { throw ('Could not list the files on the phone: ' + ($r.Out -join ' ')) }
+    foreach ($l in $r.Out) {
+        if ($l -match '^(\d+)\s+(.+)$') { $out.Add([pscustomobject]@{ Rel = $Matches[2].Trim(); Bytes = [double]$Matches[1] * 1KB }) }
+    }
+    return ,$out
+}
+
+# An id the app could have written: no empty, "." or ".." pieces, no backslash or control characters.
+function Test-TitleId([string]$id) {
+    if (-not $id -or $id.Length -gt 500) { return $false }
+    if ($id -match '[\\\x00-\x1f]') { return $false }
+    foreach ($seg in $id.Split('/')) { if ($seg -eq '' -or $seg -eq '.' -or $seg -eq '..') { return $false } }
+    return $true
+}
+
+# One title of the removal plan. $files = the phone files that belong to it.
+function New-RemovalItem([string]$id, [string]$kind, [string]$label, [string]$folder, $files, [string]$season = $null) {
+    $bytes = 0.0; foreach ($f in $files) { $bytes += $f.Bytes }
+    $parts = @($files | Where-Object { $_.Rel -match '\.part\d+\.[^./]+$' -and ($VideoExts -contains [IO.Path]::GetExtension($_.Rel).ToLowerInvariant()) }).Count
+    if ($parts -gt 1 -and $kind -ne 'Show') { $label = "$label  (in $parts parts)" }
+    return [pscustomobject]@{ Id = $id; Kind = $kind; Label = $label; Folder = $folder; Season = $season
+        Files = @($files | ForEach-Object { $_.Rel }); Bytes = $bytes; WholeSeason = $false }
+}
+
+# What each removed id is on the phone. $ids = the app's list, $files = Get-PhoneFiles.
+# Returns @{ Items; Gone }. Items: one per title found (Kind Movie, Episode, Show or YouTube),
+# with its Folder (deleted whole) or, for an episode, its Files and Season folder. An episode's
+# season folder is deleted whole (WholeSeason) when no other video is left in it. Gone: ids with
+# nothing on the phone (deleted already, or not a title id). An episode of a show that is removed
+# whole is part of the show's item. Only paths found on the phone are ever used, never the id itself.
+function Get-RemovalPlan($ids, $files) {
+    $items = New-Object System.Collections.Generic.List[object]
+    $gone = New-Object System.Collections.Generic.List[string]
+    $files = @(foreach ($f in $files) { $f })     # (not @($files): Windows PowerShell 5.1 fails on a typed list)
+    $ord = [StringComparison]::Ordinal
+    $wholeShows = @{}
+    foreach ($id in $ids) {
+        if (-not (Test-TitleId $id)) { $gone.Add($id); continue }
+        if ($id.StartsWith('yt/', $ord)) {
+            $vid = $id.Substring(3)
+            $byFolder = [ordered]@{}
+            foreach ($f in $files) {
+                $p = $f.Rel.Split('/')
+                if ($p.Count -lt 4 -or $p[0] -cne 'YouTube') { continue }
+                $name = $p[2].TrimEnd()
+                if ($name.EndsWith("($vid)", $ord) -or $name -ceq $vid) {
+                    $k = "YouTube/$($p[1])/$($p[2])"
+                    if (-not $byFolder.Contains($k)) { $byFolder[$k] = New-Object System.Collections.Generic.List[object] }
+                    $byFolder[$k].Add($f)
+                }
+            }
+            if ($byFolder.Count -eq 0) { $gone.Add($id); continue }
+            foreach ($k in $byFolder.Keys) {
+                $p = $k.Split('/')
+                $items.Add((New-RemovalItem $id 'YouTube' "$($p[2])  [YouTube: $($p[1])]" $k $byFolder[$k]))
+            }
+            continue
+        }
+        $seg = $id.Split('/')
+        if ($seg.Count -eq 2) {
+            $movie = @($files | Where-Object { $_.Rel.StartsWith("Movies/$id/", $ord) })
+            if ($movie.Count -gt 0) {
+                $label = $seg[1]; if ($seg[0] -ne '_Singles') { $label = "$label  [$($seg[0])]" }
+                $items.Add((New-RemovalItem $id 'Movie' $label "Movies/$id" $movie))
+                continue
+            }
+            if ($seg[1] -match '^S\d+E\d+$') {
+                $bySeason = [ordered]@{}
+                foreach ($f in $files) {
+                    $p = $f.Rel.Split('/')
+                    if ($p.Count -ne 4 -or $p[0] -cne 'TV' -or $p[1] -cne $seg[0]) { continue }
+                    if (-not $p[3].StartsWith("$($seg[1]).", [StringComparison]::OrdinalIgnoreCase)) { continue }
+                    $k = "TV/$($p[1])/$($p[2])"
+                    if (-not $bySeason.Contains($k)) { $bySeason[$k] = New-Object System.Collections.Generic.List[object] }
+                    $bySeason[$k].Add($f)
+                }
+                if ($bySeason.Count -eq 0) { $gone.Add($id); continue }
+                foreach ($k in $bySeason.Keys) {
+                    $items.Add((New-RemovalItem $id 'Episode' "$($seg[0]) - $($seg[1].ToUpperInvariant())  [TV]" $null $bySeason[$k] $k))
+                }
+                continue
+            }
+            $gone.Add($id); continue
+        }
+        if ($seg.Count -eq 1) {
+            $show = @($files | Where-Object { $_.Rel.StartsWith("TV/$id/", $ord) })
+            if ($show.Count -gt 0) {
+                $items.Add((New-RemovalItem $id 'Show' "$id - the whole show  [TV]" "TV/$id" $show))
+                $wholeShows[$id] = $true
+                continue
+            }
+        }
+        $gone.Add($id)
+    }
+    # Episodes of a show that goes whole are part of it.
+    $kept = @($items | Where-Object { -not ($_.Kind -eq 'Episode' -and $wholeShows.ContainsKey($_.Season.Split('/')[1])) })
+    # A season folder with no other video left goes whole (with its leftover pictures and details).
+    foreach ($g in @($kept | Where-Object Kind -eq 'Episode' | Group-Object Season -CaseSensitive)) {
+        $going = @{}; foreach ($it in $g.Group) { foreach ($r in $it.Files) { $going[$r] = $true } }
+        $prefix = "$($g.Name)/"
+        $videosLeft = @($files | Where-Object {
+            $_.Rel.StartsWith($prefix, $ord) -and -not $going.ContainsKey($_.Rel) -and
+            ($VideoExts -contains [IO.Path]::GetExtension($_.Rel).ToLowerInvariant()) })
+        if ($videosLeft.Count -eq 0) { foreach ($it in $g.Group) { $it.WholeSeason = $true } }
+    }
+    return @{ Items = @($kept); Gone = @($gone) }
+}
+
+# Deletes single files (an episode's video, parts, details, still and subtitles).
+function Remove-PhoneFiles([string[]]$rels) {
+    $rels = @($rels | Where-Object { $_ })
+    if ($rels.Count -eq 0) { return }
+    if ($DryRoot) {
+        foreach ($rel in $rels) {
+            $p = Join-Path $DryRoot $rel
+            Assert-SafeTarget $p
+            if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }
+        }
+        return
+    }
+    [void](Invoke-Phone ("rm -f " + (($rels | ForEach-Object { Q "$PhoneRoot/$_" }) -join ' ')))
+}
+
 #---------------------------------------------------------------------------
 # region  LIBRARY CHECK  (can the phone play it? what fixes it?)
 #---------------------------------------------------------------------------

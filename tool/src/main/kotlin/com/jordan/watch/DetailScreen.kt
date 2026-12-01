@@ -53,7 +53,7 @@ import java.io.File
 
 /**
  * A movie's or an episode's page: poster, facts, overview, director, cast and quality line,
- * then Mark watched, Watchlist and (movies) Remove from phone. PLAY / RESUME is at the
+ * then Mark watched, Watchlist and Remove from phone. PLAY / RESUME is at the
  * bottom. The page's accent color comes from the poster (decoration only: the progress bar
  * and a thin rule, both also shown by position and words).
  */
@@ -107,7 +107,7 @@ class DetailScreen(sealedActivity: SealedLightActivity, private val id: String) 
                                     WatchLibrary.inBackground { WatchLibrary.repositories.removals.cancel(id) }
                                 }
                             } else {
-                                ActionRow("Remove from phone") { navigateTo({ RemoveScreen(it, id, details.title) }) { removed -> if (removed) goBack() } }
+                                ActionRow("Remove from phone") { navigateTo({ RemoveScreen(it, id, details.fullTitle) }) { removed -> if (removed) goBack() } }
                             }
                         }
                         Spacer(Modifier.height(1f.gridUnitsAsDp()))

@@ -47,6 +47,7 @@ $VideoExts   = @('.mp4', '.m4v', '.mkv', '.webm', '.mov', '.avi', '.wmv', '.mpg'
 . (Join-Path $PSScriptRoot 'LibraryRules.ps1')  # report, staging, smoke test, why-won't-it-play rules
 . (Join-Path $PSScriptRoot 'WatchYouTube.ps1')   # YouTube folder rules: names, chapters, subtitles, lookup
 . (Join-Path $PSScriptRoot 'CollectionOrder.ps1') # release / story order (scripts\marvel-orders.txt)
+. (Join-Path $PSScriptRoot 'ShrinkRules.ps1')     # Watch-Shrink-Video's size and frame-rate maths (Session 22)
 # Picture encoder: 'fast' (libx264 veryfast, default) or 'medium' (the old path). Fast falls back
 # to medium by itself. WATCH_ENCODER=fast / medium forces one (Session 12).
 $Encoder = Get-EncoderChoice $env:WATCH_ENCODER
@@ -895,6 +896,16 @@ function Get-HwFileRefusal([string]$path, [int]$targetKbps) {
     return Get-HwSizeRefusal $kbps ([int](Get-Prop $v 'width')) ([int](Get-Prop $v 'height')) $targetKbps
 }
 
+# Picture and sound bitrates (kbit/s) of a shrink: Watch-Shrink-Video's own (TargetVideoK /
+# TargetAudioK on $r), else the quality's ($Qualities: 1080p / 720p).
+function Get-FixKbps($r, [string]$quality) {
+    $v = Get-Prop $r 'TargetVideoK'
+    if ($v) { return @{ VideoK = [int]$v; AudioK = [int](Get-Prop $r 'TargetAudioK') } }
+    $q = $Qualities[$quality]
+    if (-not $q) { return @{ VideoK = 0; AudioK = 160 } }
+    return @{ VideoK = $q.VideoK; AudioK = $q.AudioK }
+}
+
 # Runs ffmpeg for one file. Writes a Watch-safe MP4 into $outDir (always a temp folder). Returns its path.
 # $preset = the picture encoder step: 'veryfast' / 'medium' (libx264) or $HwEncoderName (hardware).
 function Invoke-Fix($r, [string]$quality, [string]$outDir, [string]$baseName, [string]$preset = 'medium') {
@@ -908,8 +919,11 @@ function Invoke-Fix($r, [string]$quality, [string]$outDir, [string]$baseName, [s
 
     if ($r.EncodeVideo) {
         $h = $r.MaxHeight; $w = [int]([math]::Round($h * 16 / 9 / 2) * 2)
-        $a += @('-vf', "scale='min($w,iw)':'min($h,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2")
-        $k = 0; if ($r.Shrink) { $k = $Qualities[$quality].VideoK }
+        $vf = "scale='min($w,iw)':'min($h,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
+        $fps = Get-Prop $r 'FpsFilter'                 # Watch-Shrink-Video: 60 -> 30 frames per second
+        if ($fps) { $vf += ",fps=$fps" }
+        $a += @('-vf', $vf)
+        $k = 0; if ($r.Shrink) { $k = (Get-FixKbps $r $quality).VideoK }
         if ($preset -eq $HwEncoderName) { $a += @(Get-HwTestArgs (Get-HwVideoArgs $k)) }
         else { $a += @(Get-X264Args $preset $k) }
     } else {
@@ -919,7 +933,7 @@ function Invoke-Fix($r, [string]$quality, [string]$outDir, [string]$baseName, [s
     for ($i = 0; $i -lt $r.Audio.Count; $i++) {
         if ($r.Shrink -or ($r.BadAudio -contains $i)) {
             $ch = Get-SafeChannels ([int](Get-Prop $r.Audio[$i] 'channels'))
-            $k = 160; if ($r.Shrink) { $k = $Qualities[$quality].AudioK }
+            $k = 160; if ($r.Shrink) { $k = (Get-FixKbps $r $quality).AudioK }
             if ($ch -eq 6) { $k = 384 }
             $a += @("-c:a:$i", 'aac', "-b:a:$i", "${k}k", "-ac:a:$i", "$ch")
         } else {
@@ -944,7 +958,7 @@ function Invoke-FixWithFallback($r, [string]$quality, [string]$outDir, [string]$
     $hw = $false; if ($Encoder -eq 'fast') { $hw = Test-HwEncoder }
     $plan = @(Get-EncoderPlan $Encoder $hw)
     Write-EncoderChoice $plan
-    $k = 0; if ($r.Shrink) { $k = $Qualities[$quality].VideoK }
+    $k = 0; if ($r.Shrink) { $k = (Get-FixKbps $r $quality).VideoK }
     for ($i = 0; $i -lt $plan.Count; $i++) {
         $out = $null; $why = $null
         try { $out = Invoke-Fix $r $quality $outDir $baseName $plan[$i] }
@@ -1430,10 +1444,11 @@ function Write-Totals($items, $info) {
 
 # Searchable multi-select. Returns the picked items, or @() to stop.
 # $useCap: refuse picks that would go over the 50 GB cap (sending only).
-function Select-Titles($items, $info, [string]$heading = 'Pick what goes to the phone', [bool]$useCap = $true) {
+# $keepOrder: list the items in the order given (Watch-Shrink-Video: biggest first).
+function Select-Titles($items, $info, [string]$heading = 'Pick what goes to the phone', [bool]$useCap = $true, [bool]$keepOrder = $false) {
     $filter = ''
     $original = @($items)               # picked titles are returned in this (scan) order
-    $items = @(Get-MenuOrder $items)
+    if (-not $keepOrder) { $items = @(Get-MenuOrder $items) }
     # Library tag column ("[Marvel]", "[Movies]", "[TV]"), all the same width so rows line up
     $tagWidth = 0
     foreach ($it in $items) { $t = [string](Get-Prop $it 'LibraryTag'); if ($t.Length -gt $tagWidth) { $tagWidth = $t.Length } }
@@ -1737,22 +1752,20 @@ function Get-Estimate($picked, [string]$quality) {
     $total = 0.0
     $problems = 0
     $staged = 0
+    $shrunk = 0
     Invoke-ProbeMany @($picked | ForEach-Object { $_.Files })
-    foreach ($item in $picked) {
-        $i = 0
-        foreach ($f in $item.Files) {
-            $base = 'movie'
-            if ($item.Kind -eq 'Season') { $ep = $item.Episodes[$i]; $base = 'S{0:D2}E{1:D2}' -f $ep.Season, $ep.Episode }
-            $i++
-            $st = Get-StagedFile $f $item.PhoneDir $base $quality
-            if ($st) { $total += $st.Bytes; $staged++; continue }
-            $r = Test-Media $f.FullName $quality
-            $total += $r.Estimate
-            if ($r.CantFix -or $r.Problems.Count -gt 0) { $problems++ }
-            if ($r.CantFix -or $r.Problems.Count -gt 0) { Write-CheckResult $r $f.Name }
-        }
+    # Movie = movie, episode = S01E02, YouTube = video (the staged copy's name)
+    foreach ($lf in @(Get-LibraryFiles $picked)) {
+        $f = $lf.File
+        $st = Get-StagedFile $f $lf.Item.PhoneDir $lf.Base $quality
+        if ($st) { $total += $st.Bytes; $staged++; if ($st.Shrunk) { $shrunk++ }; continue }
+        $r = Test-Media $f.FullName $quality
+        $total += $r.Estimate
+        if ($r.CantFix -or $r.Problems.Count -gt 0) { $problems++ }
+        if ($r.CantFix -or $r.Problems.Count -gt 0) { Write-CheckResult $r $f.Name }
     }
     if ($staged -gt 0) { Write-Good "  $staged file(s) are already pre-converted in $StageRoot; those go as a plain copy." }
+    if ($shrunk -gt 0) { Write-Good "  ($shrunk of them are shrunk copies made with Watch-Shrink-Video; they go at the size you picked there.)" }
     return @{ Bytes = $total; Problems = $problems }
 }
 #endregion
@@ -1936,6 +1949,9 @@ function Get-EncodeSpeedOrMeasure([string]$sample) {
 # region  STAGING  (pre-converted copies on this PC, e.g. D:\Watch-Staging)
 #   <StageRoot>\Movies\<Collection>\<Title (Year)>\movie.mp4 (+ .srt, poster)
 #   <StageRoot>\TV\<Show>\Season 01\S01E01.mp4
+#   <StageRoot>\YouTube\<Channel>\<YYYY-MM-DD - Title (ID)>\video.mp4 (+ .srt, thumb.jpg)
+#   A .stage.json with "madeBy": "shrink" was made by Watch-Shrink-Video: it counts at any
+#   quality, because Jordan picked its size on purpose.
 #   Each finished file has <name>.stage.json, written last; without it the file
 #   doesn't count. Work happens in <name>.part\ and is moved in at the end.
 #---------------------------------------------------------------------------
@@ -1960,7 +1976,44 @@ function Get-StagedFile($file, [string]$phoneDir, [string]$baseName, [string]$qu
     }
     $poster = $null
     if ($m.poster) { $p = Join-Path $dir $m.poster; if (Test-Path -LiteralPath $p) { $poster = $p } }
-    return @{ Video = $video; Subs = $subs; Poster = $poster; Bytes = $bytes }
+    $shrunk = ([string](Get-P $m 'madeBy') -eq 'shrink')
+    return @{ Video = $video; Subs = $subs; Poster = $poster; Bytes = $bytes; Shrunk = $shrunk; Choice = [string](Get-P $m 'shrinkChoice'); Manifest = $m }
+}
+
+# The copy Watch-Shrink-Video made of one source file, if it is current (any quality). Else $null.
+function Get-ShrunkCopy($file, [string]$phoneDir, [string]$baseName) {
+    $st = Get-StagedFile $file $phoneDir $baseName ''
+    if ($st -and $st.Shrunk) { return $st }
+    return $null
+}
+
+# Send list: titles with a shrunk copy show its (smaller) size, which the 50 GB cap then uses,
+# and "(shrunk copy)" after the name. A season counts each episode's own copy.
+function Set-ShrunkSizes($items) {
+    if (-not (Test-Path -LiteralPath $StageRoot)) { return }
+    $count = 0
+    foreach ($it in @($items)) {
+        $bytes = 0.0; $files = 0; $shrunk = 0
+        foreach ($lf in @(Get-LibraryFiles @($it))) {
+            $files++
+            $c = Get-ShrunkCopy $lf.File $it.PhoneDir $lf.Base
+            if ($c) { $bytes += $c.Bytes; $shrunk++ } else { $bytes += [double]$lf.File.Length }
+        }
+        if ($shrunk -eq 0) { continue }
+        if ($it.Kind -eq 'YouTube') {
+            $t = $it.Info.Thumbnail
+            if ($t -and (Test-Path -LiteralPath $t)) { $bytes += (Get-Item -LiteralPath $t).Length }
+        }
+        $note = '  (shrunk copy)'
+        if ($files -gt 1) {
+            $note = "  (shrunk copy of $shrunk of $files episodes)"
+            if ($shrunk -eq $files) { $note = '  (shrunk copies)' }
+        }
+        $it.Bytes = $bytes
+        $it.Label = $it.Label + $note
+        $count++
+    }
+    if ($count -gt 0) { Write-Good "  $count title(s) have a shrunk copy (made with Watch-Shrink-Video); the list shows their smaller size." }
 }
 
 # Converts one source file into the staging folder. Returns @{ What (staged / already / untouched); Bytes }.
@@ -1986,6 +2039,17 @@ function Invoke-StageFile($file, [string]$phoneDir, [string]$baseName, [string]$
     $srcW = [int]$r.Width; $srcH = [int]$r.Height
     $out = Invoke-FixWithFallback $r $quality $work $baseName
     Confirm-WatchSafe $out $r
+    $vb = Complete-StageFile $file $dir $work $baseName $quality $subs $poster @{}
+    if ($r.EncodeVideo -and -not $r.Shrink) { Update-EncodeSpeed $watch.Elapsed.TotalSeconds $r.Duration $srcW $srcH $script:LastPreset }
+    $bytes = [double]$vb; foreach ($s in $subs) { $bytes += $s.Length }
+    return @{ What = 'staged'; Bytes = $bytes }
+}
+
+# Last step of staging one file: moves everything from the <name>.part work folder into the
+# title's folder, then writes <name>.stage.json (last, so a stopped run never counts).
+# $extra = more fields for the .stage.json (Watch-Shrink-Video: madeBy, shrinkChoice...).
+# Returns the staged video's size.
+function Complete-StageFile($file, [string]$dir, [string]$work, [string]$baseName, [string]$quality, $subs, $poster, $extra) {
     foreach ($f in @(Get-ChildItem -LiteralPath $work -File)) {
         Move-Item -LiteralPath $f.FullName -Destination (Join-Path $dir $f.Name) -Force
     }
@@ -1995,11 +2059,11 @@ function Invoke-StageFile($file, [string]$phoneDir, [string]$baseName, [string]$
         sourceTicks = [long]$file.LastWriteTimeUtc.Ticks; quality = $quality; video = "$baseName.mp4"
         videoBytes = [long]$vb; subs = @($subs | ForEach-Object { $_.Name }); poster = $poster
         stagedAt = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss') }
+    if ($extra) { foreach ($k in @($extra.Keys)) { $m[$k] = $extra[$k] } }
+    $mf = Join-Path $dir "$baseName.stage.json"
     Write-Utf8 "$mf.tmp" ($m | ConvertTo-Json)
     Move-Item -LiteralPath "$mf.tmp" -Destination $mf -Force
-    if ($r.EncodeVideo -and -not $r.Shrink) { Update-EncodeSpeed $watch.Elapsed.TotalSeconds $r.Duration $srcW $srcH $script:LastPreset }
-    $bytes = [double]$vb; foreach ($s in $subs) { $bytes += $s.Length }
-    return @{ What = 'staged'; Bytes = $bytes }
+    return [double]$vb
 }
 #endregion
 
@@ -2058,6 +2122,8 @@ function Get-LibraryFiles($items) {
     foreach ($it in $items) {
         if ($it.Kind -eq 'Movie') {
             [pscustomobject]@{ File = $it.Files[0]; Item = $it; Base = 'movie'; Label = $it.Label; Kind = 'Movie' }
+        } elseif ($it.Kind -eq 'YouTube') {
+            [pscustomobject]@{ File = $it.Files[0]; Item = $it; Base = 'video'; Label = $it.Label; Kind = 'YouTube' }
         } else {
             foreach ($ep in $it.Episodes) {
                 $code = 'S{0:D2}E{1:D2}' -f $ep.Season, $ep.Episode

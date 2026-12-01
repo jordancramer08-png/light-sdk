@@ -41,6 +41,10 @@ echo === Library tags: which library each title comes from (send part needs ffmp
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-LibraryTags.ps1"
 if errorlevel 1 set FAILED=1
 echo.
+echo === Shrink Video: sizes, 60 to 30, shrunk copies sent by Sync (needs ffmpeg, about 2 minutes) ===
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-ShrinkVideo.ps1"
+if errorlevel 1 set FAILED=1
+echo.
 echo === Library tools tests (rules only) ===
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-LibraryTools.ps1" -RulesOnly
 if errorlevel 1 set FAILED=1

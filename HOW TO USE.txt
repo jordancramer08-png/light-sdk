@@ -253,6 +253,43 @@ Watch-Smoke-Test.cmd
   Steps: plug in the D: drive and the phone, double-click, then follow the
         checklist (also saved as phone_day\smoke-test.txt).
 
+Watch-Shrink-Video.cmd   (added 30 November 2026)
+  What: makes a much SMALLER copy of a video before you send it, for
+        example a 24 GB YouTube video. Works on any video: D:\Movies,
+        D:\Marvel Entertainment, D:\TV, D:\Youtube and the YouTube videos
+        saved by hand in Downloads. No phone needed. The original is never
+        changed; the small copy goes into D:\Watch-Staging.
+  Steps (pick from a list):
+    1. Plug in the D: drive.
+    2. Double-click "Watch-Shrink-Video.cmd".
+    3. It asks "Which library?". Press Enter for all of them.
+    4. A list appears, BIGGEST FIRST, with each video's size, folder and
+       length. Type the number of a video (or 1,4,7 or 10-15, or words
+       to search) and press Enter. Type D and press Enter when done.
+    5. "How small?" Type a number and press Enter:
+         1 = 1080p small     (roughly 1.7 GB per hour)
+         2 = 720p small      (roughly 0.8 GB per hour)
+         3 = 480p very small (roughly 0.4 GB per hour)
+         4 = a size you type, for example 5 GB per video
+       Too small a size (the picture would be a blur) is refused and it
+       tells you the smallest size that works.
+    6. "Reduce 60 frames per second to 30?" Press Enter (= Yes). For a
+       60 frames-per-second video this roughly halves the size.
+    7. It shows each video's size now and after, the total, and the free
+       space on D:. Type Y and press Enter to start. Windows will not go
+       to sleep while it works. A long video can take hours.
+    8. At the end it shows how much each one saved. Then double-click
+       Watch-Phone-Sync.cmd and send it as usual (option 1 for movies
+       and TV, option 7 for YouTube).
+  Steps (drag and drop): drag one or more video files from File Explorer
+    onto "Watch-Shrink-Video.cmd". There is no list; go on at step 5.
+  In Watch-Phone-Sync the shrunk title shows its SMALLER size and says
+  "(shrunk copy)". Whatever quality you pick there, it sends the small
+  copy as it is (no converting again), and the 50 GB cap counts the small
+  size. If the original file changes, the small copy is no longer used.
+  A video that can't be read (damaged, or still downloading) is skipped
+  with the reason; the others carry on.
+
 The .ps1 files in scripts are the engines behind these. Don't run them
 directly. scripts\tests holds their tests.
 

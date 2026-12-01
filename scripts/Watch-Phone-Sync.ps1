@@ -25,6 +25,8 @@
 #  Pre-convert (option 6): converts picked titles into a staging folder on
 #  this PC (D:\Watch-Staging, or WATCH_STAGING=<folder>) so a later send is
 #  just a copy. Send uses a staged copy whenever its source is unchanged.
+#  A copy made by Watch-Shrink-Video.cmd counts at any quality, and the send
+#  list shows its smaller size with "(shrunk copy)" (Session 22).
 #
 #  The shared code (scan, check, fix, TMDB, send) is in WatchCommon.ps1.
 #
@@ -108,6 +110,7 @@ function Invoke-Send([switch]$YouTube) {
         $items = @(Select-Library $items)   # "Which library?" when more than one has titles
     }
     if ($items.Count -eq 0) { Write-Warn2 '  Nothing to send.'; return }
+    Set-ShrunkSizes $items      # copies made with Watch-Shrink-Video: their smaller size counts
 
     Write-Step 'Looking at what is already there'
     $info = Get-TargetInfo

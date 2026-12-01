@@ -308,12 +308,14 @@ function Get-ReportTotals($rows) {
 
 #--- staging folder ---------------------------------------------------------
 # A staged file is used only when its source is unchanged (same size and time), it was made
-# at the same quality, and the staged video is still all there.
+# at the same quality, and the staged video is still all there. A copy made by
+# Watch-Shrink-Video ("madeBy": "shrink") counts at any quality: its size was picked on purpose.
 function Test-StagedCurrent($manifest, [long]$srcBytes, [long]$srcTicks, [string]$quality, $stagedVideoBytes) {
     if (-not $manifest) { return $false }
     if ([long](Get-P $manifest 'sourceBytes') -ne $srcBytes) { return $false }
     if ([long](Get-P $manifest 'sourceTicks') -ne $srcTicks) { return $false }
-    if ([string](Get-P $manifest 'quality') -ne $quality) { return $false }
+    $shrunk = ([string](Get-P $manifest 'madeBy') -eq 'shrink')
+    if (-not $shrunk -and [string](Get-P $manifest 'quality') -ne $quality) { return $false }
     if ($null -eq $stagedVideoBytes) { return $false }
     return ([long](Get-P $manifest 'videoBytes') -eq [long]$stagedVideoBytes)
 }

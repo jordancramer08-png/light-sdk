@@ -1000,3 +1000,69 @@ in normal use (HOW TO USE.txt tells Jordan what to watch for).
 
 **Build:** `.\gradlew.bat :tool:testDebugUnitTest :tool:assembleDebug` PASSED (134 tests, 0 failures;
 `logs\session21-build.log`). No APK copied into `releases\`.
+
+## Session 22 — Watch-Shrink-Video: shrink any video before sending (2026-11-30)
+
+- **Why:** a 23.9 GB YouTube video (1080p 60 fps H.264, several hours). Sync option 7 has no
+  quality choice, and options 1 / 6 only shrink Movies and TV.
+- **New tool `scripts\Watch-Shrink-Video.cmd` -> `Watch-Shrink-Video.ps1`** (PC only, no phone):
+  - Double-click: every video from D:\Movies, D:\Marvel Entertainment, D:\TV, D:\Youtube and the
+    YouTube videos saved by hand in Downloads, one row per file, BIGGEST FIRST, with size, library
+    tag (`[YouTube]` for both YouTube places) and length (ffprobe, saved in the probe cache). Same
+    "Which library?" question and the same picker (numbers, ranges, words) as the send list
+    (`Select-Titles` got a `$keepOrder` switch so it keeps biggest-first). Rows already shrunk say
+    "(shrunk already: <size>, <choice>)".
+  - Drag and drop: files dropped on the .cmd are shrunk with no list. A file outside the libraries,
+    or a YouTube video Sync can't send yet (details missing), is left out with the reason.
+  - One size question: 1 = 1080p and 2 = 720p (bitrates from `$Qualities`), 3 = 480p (900 kbit/s
+    picture, 96 kbit/s sound), 4 = a size typed per video ("5", "5 GB", "800 MB"): picture =
+    size x 0.95 / length - sound (128 kbit/s; 5.1 = 384). A size that leaves under 300 kbit/s for
+    any picked video is refused, naming the video and the smallest size that works, and asked again.
+    Picture height for a typed size follows the bitrate (>= 2500 = 1080p, >= 1200 = 720p, else 480p).
+  - "Reduce 60 frames per second to 30? (Y recommended; Enter = Y)", asked only when a picked video
+    is over 30 fps. 60 -> 30, 59.94 -> 29.97, 50 -> 25 (ffmpeg `fps=` filter). **Design decision:**
+    the 1080p / 720p / 480p bitrates are for 30 fps; a video KEPT at 60 fps gets twice the picture
+    bitrate (same sharpness per frame), which is what makes "Y roughly halves the size" true. For a
+    typed size the size is fixed, so Y gives a sharper picture instead.
+  - Plan before starting: each video's size now -> estimate, the total and % saved, a rough
+    converting time, free space on the staging drive; refuses when estimate + 10% + 5 GB doesn't
+    fit (`Test-FitsOnDisk`). A video that would not get at least 10% smaller, or whose length can't
+    be read (damaged / still downloading), is "left alone" with the reason. Same choice already done
+    and the original unchanged = "Already shrunk this way". Final Y/N before converting.
+  - Converting: the existing `Invoke-FixWithFallback` path (graphics chip first when it works, then
+    libx264 veryfast, then medium), Windows kept awake (`Set-KeepAwake`), checked with
+    `Confirm-WatchSafe` (Watch-safe, one picture track, length within 1 s). Per video: original size,
+    new size, % saved, time taken; at the end the total saved and "Now double-click
+    Watch-Phone-Sync.cmd and send it as usual." A failure says why and the rest carry on.
+- **Staging (same layout as option 6):** `<StageRoot>\Movies|TV|YouTube\...`, work in `<name>.part\`,
+  moved in at the end, `<name>.stage.json` written last (`Complete-StageFile`, now shared with
+  option 6). YouTube goes under `YouTube\<channel folder the phone uses>\<YYYY-MM-DD - Title (ID)>`
+  with `video.mp4`, the cleaned captions (`video.en.srt`, same rule as sending), `thumb.jpg` and
+  `video.description.txt`. The stage.json adds `madeBy: "shrink"`, `shrinkChoice` ("480p",
+  "size 5 GB"), `frameRate`, `videoKbps`, `audioKbps`, `height`. An older copy stays usable until
+  the new one is finished. Only this tool's own half-made `.part` folder is removed on a failure.
+- **Sync uses the shrunk copies:** `Test-StagedCurrent` accepts a `madeBy: "shrink"` copy at ANY
+  quality (still only while the original's size and time match). Options 1 and 7 call
+  `Set-ShrunkSizes`: the send list shows the smaller size (so the 50 GB cap counts it) and
+  "(shrunk copy)" / "(shrunk copies)". Sending is a plain copy ("Using the copy pre-converted...").
+  Fixed on the way: `Get-Estimate` looked for `movie.stage.json` for YouTube videos; it now uses
+  `Get-LibraryFiles`, which knows YouTube (`video`).
+- **Shared-code changes:** `ShrinkRules.ps1` (pure maths, dot-sourced by WatchCommon);
+  `Invoke-Fix` takes `TargetVideoK` / `TargetAudioK` / `FpsFilter` from the shrink tool
+  (`Get-FixKbps`), otherwise unchanged for Sync.
+- **Tests:** new `scripts\tests\Test-ShrinkVideo.ps1` (88 checks: target-size maths and refusal,
+  typed sizes, 60 -> 30 rule, estimates incl. the 23.9 GB case, `Test-StagedCurrent` at every
+  quality; with ffmpeg: 60 fps clips in %TEMP%, a double-click run (biggest first, lengths, damaged
+  file skipped, 480p 30 fps Watch-safe output, YouTube sidecars), a second run (nothing to do), a
+  drag-and-drop run with a typed size (too small first), Sync dry-run sends at Original and 720p
+  sending the exact shrunk files, a changed original no longer counting, originals byte-for-byte
+  unchanged). Added to `Watch-Run-Tests.cmd`. No real videos used.
+- **Open note:** a 1080p video kept at 60 fps (answer N) is encoded with the usual
+  `-level:v 4.1`, which is formally a 1080p30 level (x264 warns; the phone's decoder plays up to
+  5.1). Answer Y avoids it.
+- **HOW TO USE.txt:** new "Watch-Shrink-Video.cmd" section.
+- **Results:** `Watch-Run-Tests.cmd`: ALL TESTS PASSED (YouTube 92, YouTubeSync 25, YouTubeSaved 34,
+  CollectionOrder 53, RemoveWatched 23, WatchSafe 53, Encoder 15, LibraryTags 59, ShrinkVideo 88,
+  LibraryTools rules 102); LibraryTools full mode (option 6 end to end) 172 passed.
+  `.\gradlew.bat :tool:testDebugUnitTest :tool:assembleDebug` PASSED (134 tests, 0 failures;
+  `logs\session22-build.log`). No phone-app code changed.

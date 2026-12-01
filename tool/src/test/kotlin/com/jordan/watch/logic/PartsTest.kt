@@ -194,4 +194,59 @@ class PartsScanTest {
         assertEquals("movie.part01.mp4", movie.video)
         assertEquals(18_000_000L, Parts.totalMs(Parts.of(movie.movie.parts, movie.video)))
     }
+
+    @Test
+    fun `a collection movie in parts is one movie with its whole size`() {
+        file("Movies/Marvel - Phase One/Long Hero (2008)/movie.part01.mp4")
+        file("Movies/Marvel - Phase One/Long Hero (2008)/movie.part02.mp4")
+        file("Movies/Marvel - Phase One/Long Hero (2008)/movie.part03.mp4")
+        file(
+            "Movies/Marvel - Phase One/Long Hero (2008)/movie.json",
+            """{"id":"Marvel - Phase One/Long Hero (2008)","title":"Long Hero","year":2008,"file":"movie.part01.mp4","bytes":600,""" +
+                """"parts":[{"file":"movie.part01.mp4","startSec":0,"durationSec":7200,"bytes":200},{"file":"movie.part02.mp4","startSec":7200,"durationSec":7200,"bytes":200},{"file":"movie.part03.mp4","startSec":14400,"durationSec":3600,"bytes":200}]}""",
+        )
+        val library = Library(LibraryScanner(root).scan(LibraryIndex()))
+        assertEquals(1, library.movies.size)
+        val movie = assertNotNull(library.movie("Marvel - Phase One/Long Hero (2008)"))
+        assertEquals("movie.part01.mp4", movie.video)
+        assertEquals(600L, movie.movie.bytes)
+        assertEquals(3, movie.movie.parts.size)
+    }
+
+    @Test
+    fun `a movie in parts without its json still opens, from part 1`() {
+        file("Movies/_Singles/No Json (2020)/movie.part02.mp4")
+        file("Movies/_Singles/No Json (2020)/movie.part01.mp4")
+        val library = Library(LibraryScanner(root).scan(LibraryIndex()))
+        val movie = assertNotNull(library.movie("_Singles/No Json (2020)"))
+        assertEquals("movie.part01.mp4", movie.video)
+        assertEquals("No Json", movie.movie.title)
+    }
+
+    @Test
+    fun `a YouTube video in parts is one video`() {
+        file("YouTube/Chan/channel.json", """{"schema":1,"id":"yt-channel/Chan","title":"Chan"}""")
+        val folder = "YouTube/Chan/2026-01-02 - Long Stream (JJJJJJJJJJJ)"
+        file("$folder/video.part01.mp4")
+        file("$folder/video.part02.mp4")
+        file(
+            "$folder/video.json",
+            """{"schema":1,"id":"yt/JJJJJJJJJJJ","videoId":"JJJJJJJJJJJ","title":"Long Stream","channel":"Chan","uploadDate":"2026-01-02",""" +
+                """"durationSec":36000,"file":"video.part01.mp4","bytes":400,"parts":[{"file":"video.part01.mp4","startSec":0,"durationSec":18000,"bytes":200},{"file":"video.part02.mp4","startSec":18000,"durationSec":18000,"bytes":200}]}""",
+        )
+        val library = Library(LibraryScanner(root).scan(LibraryIndex()))
+        val (_, video) = assertNotNull(library.video("yt/JJJJJJJJJJJ"))
+        assertEquals("video.part01.mp4", video.file)
+        assertEquals(2, video.info.parts.size)
+        assertEquals(400L, video.info.bytes)
+    }
+
+    @Test
+    fun `an episode in 10 or more parts is still one episode`() {
+        for (n in 1..11) file("TV/Huge/Season 01/S01E01.part%02d.mp4".format(n))
+        file("TV/Huge/Season 01/S01E02.mp4")
+        val library = Library(LibraryScanner(root).scan(LibraryIndex()))
+        val show = assertNotNull(library.show("Huge"))
+        assertEquals(listOf("S01E01.part01.mp4", "S01E02.mp4"), show.episodes.map { it.video })
+    }
 }

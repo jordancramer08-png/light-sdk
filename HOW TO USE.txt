@@ -326,6 +326,21 @@ What happens now: Watch-Phone-Sync and Watch-Shrink-Video cut any video
   (the 16-hour video: 8 parts, about 8 MB index each). Before sending, every
   part is checked, and together they must be as long as the original.
 
+This is the same for every video, wherever it comes from (D:\Movies,
+  D:\Marvel Entertainment, D:\TV, YouTube), at every quality (Original,
+  1080p, 720p), and from every tool that sends (Watch-Phone-Sync options 1,
+  6 and 7, Watch-Shrink-Video, Watch-Why-Wont-It-Play, Watch-Smoke-Test).
+  A copy made earlier in D:\Watch-Staging that is still one big file is cut
+  into parts when it is sent (the copy in D:\Watch-Staging is not changed).
+
+Last safety check (added 1 December 2026): right before ANY video file goes
+  to the phone, it is checked once more. If it is over 5 hours or its index
+  is over 20 MB, it is NOT sent, and the window says which file and why, for
+  example: "NOT SENT - movie.mp4 (...) is too big for the phone's player in
+  one piece: 6.2 hours long (the limit is 5.0 hours)". The copy already on
+  the phone is then left as it was. This should never happen (the video is
+  cut into parts first); if you see it, tell Claude what it says.
+
 On the phone it is still ONE video: one entry in the library, the seek bar
   is the whole video, "Part 2 of 8" shows under the seek bar, the next part
   starts by itself, chapters work, and Watch remembers the part and the

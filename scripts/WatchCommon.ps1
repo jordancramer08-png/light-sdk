@@ -1442,8 +1442,52 @@ function Remove-Target([string]$rel) {
     [void](Invoke-Phone ("rm -rf " + (Q "$PhoneRoot/$rel")))
 }
 
+# The last safety check (every video file, right before it goes): a video longer than the length
+# limit, or whose MP4 index is over the index limit, will not play on the phone. Returns the
+# plain reason it must not go ("NOT SENT - <file>: ..."), or $null when it may go.
+function Get-VideoSendRefusal([string]$local, [string]$name) {
+    $ext = [IO.Path]::GetExtension($name).ToLowerInvariant()
+    if ($VideoExts -notcontains $ext) { return $null }
+    $why = $null
+    $p = Get-Probe $local
+    $d = $null; if ($p) { $d = Get-Prop $p.format 'duration' }
+    if (-not $d) { $why = "its length could not be read, so it may be too long for the phone's player" }
+    else {
+        $ix = 0.0; if ($ext -eq '.mp4' -or $ext -eq '.m4v') { $ix = Get-Mp4IndexBytes $local }
+        $why = Get-LengthProblem ([double]$d) $ix
+    }
+    if (-not $why) { return $null }
+    return "NOT SENT - $name ($local) is $why. It would not play on the phone, so it was not sent."
+}
+
+# Throws the reason when any video file of a prepared title (one file or all its parts) must not
+# go. Run before the first file of the title is sent, so a refused title is not sent half.
+function Assert-VideoSendable($prep, [string]$baseName) {
+    $files = @(); if ($prep.Parts) { $files = @($prep.Parts | ForEach-Object { @{ Path = $_.Path; Name = $_.Name } }) }
+    else { $files = @(@{ Path = $prep.Path; Name = "$baseName.mp4" }) }
+    foreach ($f in $files) {
+        $why = Get-VideoSendRefusal $f.Path $f.Name
+        if ($why) { throw $why }
+    }
+}
+
+# A title that is replaced: the old copy on the phone is removed only when the first new file
+# goes into its folder (after every check passed), so a refused title keeps the old copy.
+$script:ReplaceDir = $null
+function Clear-ReplacedCopy([string]$rel) {
+    $d = $script:ReplaceDir
+    if (-not $d -or ($rel -ne $d -and -not $rel.StartsWith("$d/"))) { return }
+    $script:ReplaceDir = $null
+    Write-Note '  Replacing the copy that is there.'
+    Remove-Target $d
+}
+
 # Copies one local file to <target>/<rel>/<name>: as name.part, renamed at the end.
+# A video file goes only after the last safety check (Get-VideoSendRefusal).
 function Send-File([string]$local, [string]$rel, [string]$name) {
+    $why = Get-VideoSendRefusal $local $name
+    if ($why) { throw $why }
+    Clear-ReplacedCopy $rel
     if ($DryRoot) {
         $dir = Join-Path $DryRoot $rel
         Assert-SafeTarget $dir
@@ -1609,16 +1653,19 @@ function Send-Items($picked, $info) {
     $shows = @{}
     foreach ($item in $picked) {
         Write-Step "$($item.Label)"
+        $script:ReplaceDir = $null
+        if ($item.OnPhone) { $script:ReplaceDir = $item.PhoneDir }   # removed when the first new file goes (Clear-ReplacedCopy)
         try {
-            if ($item.OnPhone) { Write-Note '  Replacing the copy that is there.'; Remove-Target $item.PhoneDir }
             if ($item.Kind -eq 'Movie') { $bytes = Send-Movie $item $usedNow }
             elseif ($item.Kind -eq 'YouTube') { $bytes = Send-YouTubeVideo $item $usedNow $shows }
             else { $bytes = Send-Season $item $usedNow $shows }
             if ($bytes -gt 0) { $usedNow += $bytes; $sent++ ; Write-Good ("  Sent ({0})." -f (Format-Size $bytes)) }
         } catch {
             Write-Bad "  $($_.Exception.Message)"
+            if ($script:ReplaceDir) { Write-Note '  The copy already on the phone was left as it was.' }
             Write-Bad '  This title was not sent; the rest carry on.'
         }
+        $script:ReplaceDir = $null
     }
     return $sent
 }
@@ -1711,6 +1758,7 @@ function Send-Movie($item, [double]$usedNow) {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     [void](New-Item -ItemType Directory -Path $stage)
     $prep = Prepare-File $item.Files[0] $stage 'movie' $item.PhoneDir
+    Assert-VideoSendable $prep 'movie'
     $meta = Get-MovieMeta $item
     $pics = Get-Pictures $meta $prep.Poster $stage
     $subBytes = 0.0; foreach ($sf in $prep.Subs) { $subBytes += $sf.Length }
@@ -1739,6 +1787,7 @@ function Send-YouTubeVideo($item, [double]$usedNow, $channels) {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     [void](New-Item -ItemType Directory -Path $stage)
     $prep = Prepare-File $item.Files[0] $stage 'video' $item.PhoneDir (Get-ItemChapters $item)
+    Assert-VideoSendable $prep 'video'
     $thumb = $null
     if ($info.Thumbnail) {
         $ext = [IO.Path]::GetExtension($info.Thumbnail).ToLowerInvariant()
@@ -1801,6 +1850,7 @@ function Send-Season($item, [double]$usedNow, $shows) {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
         [void](New-Item -ItemType Directory -Path $stage)
         $prep = Prepare-File $ep.File $stage $code $item.PhoneDir
+        Assert-VideoSendable $prep $code
         Test-RealSize (Get-PrepBytes $prep) $prep.Result.Estimate ($usedNow + $total)
         foreach ($sf in $prep.Subs) { Send-File $sf.FullName $item.PhoneDir $sf.Name; $total += $sf.Length }
         $sent = Send-Video $prep $item.PhoneDir $code

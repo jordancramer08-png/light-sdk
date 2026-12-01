@@ -1157,3 +1157,51 @@ video again (Sync 7); check: one entry, "Part 1 of 8", the move to part 2 (how l
 parts, resume in a later part, chapters, Audio only across a part with the screen off, and that a broken file
 shows a reason and writes `.logs/player-errors.txt` (Why-Wont-It-Play shows it). Smoke Test's "Video in parts"
 clip covers the same in one minute.
+
+## Session 24 — Long videos in parts in EVERY case, and a last safety check (2026-12-01)
+
+Jordan: prove (and fix) that a too-long video goes in parts whatever its source, quality, file type, staging
+state or sending tool; add a last check before sending; parts must work for the cap, Remove, Remove watched, the
+report and the phone library for movies and TV too. Phone not touched.
+
+**What was already working (proved now, no change needed):** every tool sends through the same code
+(`Send-Items` -> `Prepare-File` -> `Complete-WatchSafe` -> `Split-Video`), so D:\Movies, Marvel movies, TV
+episodes from D:\TV and D:\Marvel Entertainment and YouTube videos; Original, 1080p and 720p; already Watch-safe
+files; MKV (copied into MP4) and AVI (converted); one-piece copies in the staging folder (pre-converted and
+shrunk); Sync options 1, 6 and 7, Watch-Shrink-Video and Why-Wont-It-Play's fix-and-resend all split. The 50 GB
+cap, Remove, Remove watched and the Library Report already counted every part for movies and episodes. The app
+already read movies, episodes and YouTube videos in parts as one title.
+
+**New: the last safety check** (`WatchCommon.ps1`, region DELIVERY):
+- `Get-VideoSendRefusal` in `Send-File`, the one place anything goes to the phone: a video file (any video
+  extension) over the length limit, with an MP4 index over the index limit, or whose length can't be read, is
+  refused: "NOT SENT - movie.mp4 (<file on the PC>) is too big for the phone's player in one piece: 75 s long
+  (the limit is 60 s). It would not play on the phone, so it was not sent."
+- `Assert-VideoSendable` runs right after `Prepare-File` in Send-Movie / Send-YouTubeVideo / Send-Season, so all
+  of a title's video files (every part) are checked before its FIRST file goes: no half-sent titles.
+- Replacing a title: the old copy on the phone is now removed only when the first new file goes into its folder
+  (`$script:ReplaceDir`, `Clear-ReplacedCopy`), after every check passed. A refused title keeps the old copy
+  ("The copy already on the phone was left as it was."). Before, it was removed first.
+
+**Tests:** new `scripts\tests\Test-PartsEveryCase.ps1` (110 checks, ffmpeg, about 4 minutes; added to
+`Watch-Run-Tests.cmd`). Small fake videos (75 s), WATCH_SPLIT_LIMITS = 60 s / parts of 30 s (and a tiny index
+limit for the index case), WATCH_DRY_RUN. For each case: in parts, no one-piece file, every part within the limits
+with its index first, lengths add up, json lists every part with its size; "no re-encoding" = the picture packets
+in the parts are byte-for-byte those of the file that was split (ffmpeg framemd5). Also: the gate (length, index,
+non-video ignored, a simulated skipped split refused with the copy on the phone kept), cap/sizes (Remove list,
+space used, `Get-PrepBytes`, `Test-RealSize`, staged parts, shrunk parts), Remove, Remove watched, Library Report
+notes, sources byte-for-byte unchanged. Smoke Test's clip in parts stays covered by `Test-LongVideos.ps1`.
+App: `PartsScanTest` +4 (a collection movie in parts with its whole size, a movie in parts with no json, a YouTube
+video in parts, an episode in 11 parts).
+Note: episode json has never had a total `bytes` (one piece or parts; CLAUDE.md 5 doesn't list it); each part's
+size is in `parts`.
+
+**Found, not changed (Jordan to decide):** the app's "Remove from phone" writes `.state/remove-requests.json` and
+says "The file is deleted the next time you run Watch-Phone-Sync.cmd", but no PC script reads that file yet
+(promised for Session 8/9 in Session 5's notes). Titles removed in the app are hidden but stay on the phone.
+
+**Results:** `Watch-Run-Tests.cmd`: ALL TESTS PASSED (YouTube 92, YouTubeSync 25, YouTubeSaved 34,
+CollectionOrder 53, RemoveWatched 23, WatchSafe 53, Encoder 15, LibraryTags 59, ShrinkVideo 88, LongVideos 83,
+PartsEveryCase 110, LibraryTools rules 104; `logs\session24-pc-tests.log`). LibraryTools full mode (sends end to end): 174 passed.
+`.\gradlew.bat :tool:testDebugUnitTest :tool:assembleDebug` **PASSED** (161 tests, 0 failures;
+`logs\session24-build.log`). No app code changed (tests only), so no new APK is needed for this session.

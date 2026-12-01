@@ -49,6 +49,10 @@ echo === Long videos in parts + YouTube in every tool (needs ffmpeg, about 3 min
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-LongVideos.ps1"
 if errorlevel 1 set FAILED=1
 echo.
+echo === Long videos in parts in EVERY case: each library, quality, tool, the last check (needs ffmpeg, about 4 minutes) ===
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-PartsEveryCase.ps1"
+if errorlevel 1 set FAILED=1
+echo.
 echo === Library tools tests (rules only) ===
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-LibraryTools.ps1" -RulesOnly
 if errorlevel 1 set FAILED=1

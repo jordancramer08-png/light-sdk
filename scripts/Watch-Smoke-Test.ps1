@@ -1,9 +1,11 @@
 #===========================================================================
 #  Watch - Smoke Test (PC side)
-#  Picks one real file of each kind from the source folders (an MP4 with AAC,
-#  an MKV, an AVI, one with AC3 sound, a 720p one, a 1080p one and a Marvel
-#  TV episode), cuts a 20-second clip of each (on a copy in %TEMP%), makes
-#  it Watch-safe the normal way and sends it to the phone:
+#  Picks one real file of each kind from the source folders and the YouTube
+#  videos (an MP4 with AAC, an MKV, an AVI, one with AC3 sound, a 720p one, a
+#  1080p one, a Marvel TV episode and a YouTube video), cuts a 20-second clip
+#  of each (on a copy in %TEMP%), makes it Watch-safe the normal way and sends
+#  it to the phone. One more MP4 is cut to 60 seconds and sent in 3 parts of
+#  20 s, to try a video in parts on the phone (Session 23):
 #      Movies/Smoke Test/Smoke 1 - MP4 with AAC sound/movie.mp4 ...
 #      TV/Smoke Test TV/Season 01/S01E01.mp4
 #  Then prints what was sent and a short checklist to try on the phone
@@ -20,6 +22,7 @@ $OutputEncoding = [Text.Encoding]::UTF8
 . (Join-Path $PSScriptRoot 'WatchCommon.ps1')     # settings, scan, check, fix, send
 
 $ClipSeconds = 20
+$PartsClipSeconds = 60      # the 'Video in parts' clip, sent as 3 parts of 20 s
 $SmokeCollection = 'Smoke Test'
 $SmokeShow = 'Smoke Test TV'
 
@@ -47,6 +50,7 @@ function Get-ProbeOrder($files) {
     $first += @($files | Where-Object { $_.File.Extension -ieq '.mkv' -and $_.Kind -eq 'Movie' } | Select-Object -First 3)
     $first += @($files | Where-Object { $_.Kind -eq 'Episode' -and [string]$_.Item.Root -match 'Marvel' } | Select-Object -First 3)
     $first += @($files | Where-Object { $_.File.Extension -ieq '.mp4' -and $_.Kind -eq 'Movie' } | Select-Object -First 6)
+    $first += @($files | Where-Object { $_.Kind -eq 'YouTube' } | Select-Object -First 3)
     # then a spread through the whole library
     $rest = @($files | Where-Object { $first -notcontains $_ })
     $spread = @()
@@ -78,15 +82,15 @@ function Find-SmokeExamples($files) {
 # region  CLIPS AND SENDING
 #---------------------------------------------------------------------------
 
-# Cuts $ClipSeconds from the original into $dir (same file type, nothing re-encoded). Returns the FileInfo.
-function New-Clip($rec, [string]$dir, [int]$n) {
+# Cuts $seconds from the original into $dir (same file type, nothing re-encoded). Returns the FileInfo.
+function New-Clip($rec, [string]$dir, [int]$n, [int]$seconds = $ClipSeconds) {
     Assert-SafeTarget $dir
     if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }
     $out = Join-Path $dir ("clip$n" + $rec.Ext)
     $start = Get-ClipStart $rec.Duration
     $tries = @(@('-map', '0'), @('-map', '0:v:0', '-map', '0:a?'))
     foreach ($maps in $tries) {
-        $a = @('-hide_banner', '-loglevel', 'error', '-y', '-ss', "$start", '-i', $rec.Path, '-t', "$ClipSeconds") + $maps + @('-c', 'copy', '-avoid_negative_ts', 'make_zero')
+        $a = @('-hide_banner', '-loglevel', 'error', '-y', '-ss', "$start", '-i', $rec.Path, '-t', "$seconds") + $maps + @('-c', 'copy', '-avoid_negative_ts', 'make_zero')
         if ($rec.Ext -eq '.mp4') { $a += @('-movflags', '+faststart') }
         $a += $out
         $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -115,6 +119,14 @@ function New-SmokeItem($pick, $clip, [int]$n) {
         OnPhone = $false; Selected = $true; Name = $pick.Name }
 }
 
+# Sends the 'Video in parts' clip with the part length set to 20 s (the real limits are hours).
+function Send-InParts($item, $info) {
+    $keep = @($script:SafeMaxLengthSec, $script:PartTargetSec, $script:MinPartSec)
+    $script:SafeMaxLengthSec = $PartsClipSeconds / 2; $script:PartTargetSec = $PartsClipSeconds / 3; $script:MinPartSec = 5
+    try { return ((Send-Items @($item) $info) -eq 1) }
+    finally { $script:SafeMaxLengthSec = $keep[0]; $script:PartTargetSec = $keep[1]; $script:MinPartSec = $keep[2] }
+}
+
 function Get-Checklist($sent) {
     $lines = @()
     $lines += 'Watch smoke test - try each clip on the phone'
@@ -133,6 +145,15 @@ function Get-Checklist($sent) {
     $lines += '  [ ] At the end of Smoke 1, "Next up" offers Smoke 2 with a 10-second countdown'
     $lines += '  [ ] Rotate button turns the clip without restarting it'
     $lines += '  [ ] A clip whose original had subtitles shows them in the subtitle picker'
+    if (@($sent | Where-Object { $_.Name -eq 'Video in parts' }).Count -gt 0) {
+        $lines += ''
+        $lines += 'The "Video in parts" clip (60 s sent as 3 parts of 20 s):'
+        $lines += '  [ ] It is ONE entry in Collections > Smoke Test, 1 min long'
+        $lines += '  [ ] The player shows "Part 1 of 3"; at 0:20 it goes on to "Part 2 of 3" by itself'
+        $lines += '  [ ] The seek bar is the whole minute: drag to 0:50 - it jumps to part 3'
+        $lines += '  [ ] Press Back at about 0:30, open it again - it starts at about 0:25 in part 2'
+        $lines += '  [ ] Audio only from 0:15: the sound goes on into part 2 without stopping'
+    }
     $lines += ''
     $lines += 'A clip that fails: run Watch-Why-Wont-It-Play.cmd and pick the original title.'
     $lines += 'When done: Watch-Phone-Sync.cmd > 2 Remove > "Smoke" removes the clips.'
@@ -150,13 +171,14 @@ function Main {
     if (-not (Initialize-Target)) {
         Write-Host ''
         Write-Host '  What this does when the phone is plugged in: picks one real file of each kind'
-        Write-Host '  (MP4 with AAC, MKV, AVI, AC3 sound, 720p, 1080p, a Marvel TV episode), sends a'
-        Write-Host '  20-second clip of each to Watch, and prints a checklist to try on the phone.'
+        Write-Host '  (MP4 with AAC, MKV, AVI, AC3 sound, 720p, 1080p, a Marvel TV episode, a YouTube'
+        Write-Host '  video), sends a 20-second clip of each to Watch, sends one 60-second clip in 3'
+        Write-Host '  parts, and prints a checklist to try on the phone.'
         Write-Host '  Stopped: nothing was changed.'
         return
     }
     Write-Step "Reading $($SourceRoots -join ', ') (read only)"
-    $files = @(Get-LibraryFiles @(Get-Library))
+    $files = @(Get-LibraryFiles @(Get-LibraryAndYouTube $false))   # the YouTube videos too (Session 23)
     Write-Step 'Picking one real example of each kind'
     $picks = Find-SmokeExamples $files
     foreach ($p in $picks) {
@@ -175,7 +197,7 @@ function Main {
         Remove-Target "TV/$SmokeShow"
         $info = Get-TargetInfo
     }
-    if (-not (Read-YesNo "  Send $($picks.Count) clip(s) of $ClipSeconds seconds?")) { Write-Host '  Nothing was changed.'; return }
+    if (-not (Read-YesNo "  Send $($picks.Count) clip(s) of $ClipSeconds seconds (the one in parts: $PartsClipSeconds)?")) { Write-Host '  Nothing was changed.'; return }
 
     $script:Quality = 'Original'
     $script:TmdbOff = $true            # clips go with their file names, no TMDB lookups
@@ -184,11 +206,13 @@ function Main {
     $n = 0
     foreach ($p in $picks) {
         $n++
-        Write-Step "$($p.Name): cutting $ClipSeconds s from $([IO.Path]::GetFileName($p.Record.Path))"
+        $secs = $ClipSeconds; if ($p.Name -eq 'Video in parts') { $secs = $PartsClipSeconds }
+        Write-Step "$($p.Name): cutting $secs s from $([IO.Path]::GetFileName($p.Record.Path))"
         try {
-            $clip = New-Clip $p.Record $clipDir $n
+            $clip = New-Clip $p.Record $clipDir $n $secs
             $item = New-SmokeItem $p $clip $n
-            if ((Send-Items @($item) $info) -eq 1) { $sent += $item }
+            if ($p.Name -eq 'Video in parts') { $ok = Send-InParts $item $info } else { $ok = ((Send-Items @($item) $info) -eq 1) }
+            if ($ok) { $sent += $item }
         } catch {
             Write-Bad "  $($_.Exception.Message)"
             Write-Bad '  This clip was not sent; the rest carry on.'

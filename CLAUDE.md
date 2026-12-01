@@ -75,6 +75,12 @@ that loads titles, posters and details. The phone app itself is offline and uses
   `video.en.2.srt`). Resume/watched/speed are keyed by the video's `id` (`yt/<videoId>`), as for
   movies; the default speed per channel lives in `.state/settings.json`.
 
+- **Long videos in parts** (Session 23): a video longer than 5 h or with an MP4 index over 20 MB
+  goes as `<base>.part01.mp4`, `<base>.part02.mp4` ... (base = `movie`, `video` or `S01E01`), cut
+  without re-encoding, each with its own index; the json's `file` is part 1, `parts` lists
+  `{file, startSec, durationSec, bytes}`, `bytes` is the total. Limits in `scripts\WatchSafe.ps1`.
+  The app plays them as one title (`logic/Parts.kt`). Player errors are logged to
+  `/sdcard/Watch/.logs/player-errors.txt`.
 - **File access:** `MANAGE_EXTERNAL_STORAGE` and plain `java.io.File`, exactly as Listen does
   (PC script grants it with `adb shell appops set com.jordan.watch MANAGE_EXTERNAL_STORAGE allow`).
   If access is missing, show a plain screen telling him to run `Watch-Phone-Sync.cmd`.

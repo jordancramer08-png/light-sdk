@@ -15,6 +15,11 @@ data class Position(
     val speed: Float = 1f,
     /** Epoch milliseconds of the last time this title played. */
     val lastPlayedAt: Long = 0,
+    /**
+     * A video in parts: the part he was in (1 = the first), written so the file says it plainly.
+     * [positionMs] is always on the whole video's time, so it alone finds the part again.
+     */
+    val part: Int? = null,
 )
 
 /** Watch's settings. Missing fields get these defaults; unknown ones are ignored. */

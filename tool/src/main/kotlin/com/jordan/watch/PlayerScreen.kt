@@ -47,11 +47,15 @@ import com.jordan.watch.logic.Cue
 import com.jordan.watch.logic.CollectionOrders
 import com.jordan.watch.logic.NextUp
 import com.jordan.watch.logic.NextUpCountdown
+import com.jordan.watch.logic.Parts
+import com.jordan.watch.logic.PlayErrors
+import com.jordan.watch.logic.PlayPart
 import com.jordan.watch.logic.PlayerMath
 import com.jordan.watch.logic.Resume
 import com.jordan.watch.logic.SleepTimer
 import com.jordan.watch.logic.Speed
 import com.jordan.watch.logic.Subtitles
+import com.jordan.watch.storage.PlayerErrorLog
 import com.jordan.watch.storage.WatchLibrary
 import com.jordan.watch.storage.WatchPaths
 import com.jordan.watch.ui.BackTopBar
@@ -73,6 +77,7 @@ import com.thelightphone.sdk.ui.designVerticalPxToDp
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 import com.thelightphone.sdk.video.DefaultLightVideo
+import com.thelightphone.sdk.video.LightVideoError
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -106,6 +111,12 @@ data class SidecarTrack(val name: String, val cues: List<Cue>)
  * The panels (speed, audio, subtitles, sleep, details) are in PlayerPanels.kt.
  * Audio only (behind [FeatureFlags.AUDIO_ONLY]) hands the sound to [AudioOnlySound] and shows
  * the page in AudioOnlyMode.kt; the controls below act on whichever one is playing.
+ *
+ * A video in parts (Session 23: too long for the phone's player in one file) plays as one: the
+ * seek bar, chapters and the saved place use the whole video's time; the player is given one
+ * part ([partIndex]) and moves on to the next by itself. "Part 2 of 8" shows under the seek bar.
+ * When a file can't be played, the screen says why in a few words and the whole error goes to
+ * /sdcard/Watch/.logs/player-errors.txt ([PlayerErrorLog]).
  */
 class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: String) : VolumeKeyScreen<Unit>(sealedActivity) {
 
@@ -115,6 +126,9 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
     internal var id by mutableStateOf(startId)
     private var started = false
     private var cantPlay by mutableStateOf(false)
+    /** Why it can't be played, in a few words (shown under "Can't play this file."). */
+    private var cantPlayReason by mutableStateOf<String?>(null)
+    private var loggedError: LightVideoError? = null
     private var turns by mutableIntStateOf(0)
     private var controlsShown by mutableStateOf(true)
     private var lastTouchMs by mutableLongStateOf(0L)
@@ -132,6 +146,13 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
     internal var nowMs by mutableLongStateOf(System.currentTimeMillis())
     private var nextUpStartedAt by mutableStateOf<Long?>(null)
     internal var fileBytes = 0L
+
+    /** The title's parts (one for most titles), and which one the picture player has open. */
+    internal var parts by mutableStateOf<List<PlayPart>>(emptyList())
+    internal var partIndex by mutableIntStateOf(0)
+    /** Where the open part starts on the whole video's time. */
+    internal val partStartMs: Long get() = parts.getOrNull(partIndex)?.startMs ?: 0L
+    private var videoDir: File? = null
 
     /** The chapters of the YouTube video now open (empty for movies and episodes). */
     private var chapters by mutableStateOf<List<Chapter>>(emptyList())
@@ -188,9 +209,11 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
         }
         val error by player.error.collectAsState()
         if (cantPlay || error != null) {
+            LaunchedEffect(error) { error?.let(::logPlayerError) }
+            val reason = cantPlayReason ?: error?.let { remember(it) { reasonFor(it) } } ?: PlayErrors.FILE_MISSING
             ThemedScreen {
                 BackTopBar("", onBack = { goBack() })
-                CenteredMessage("Can't play this file.", Modifier.weight(1f))
+                CantPlay(reason, Modifier.weight(1f))
             }
             return
         }
@@ -211,6 +234,18 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
                     if (nextUpStartedAt != null) NextUpOverlay()
                 }
             }
+        }
+    }
+
+    /** "Can't play this file." and, underneath, why in a few words and what to do. */
+    @Composable
+    private fun CantPlay(reason: String, modifier: Modifier) {
+        Column(modifier.fillMaxWidth().padding(horizontal = 2f.gridUnitsAsDp()), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            LightText(text = "Can't play this file.", variant = LightTextVariant.Subheading)
+            Spacer(Modifier.height(0.5f.gridUnitsAsDp()))
+            LightText(text = reason, variant = LightTextVariant.Copy)
+            Spacer(Modifier.height(1f.gridUnitsAsDp()))
+            LightText(text = PlayErrors.hint(reason), variant = LightTextVariant.Detail, lighten = true)
         }
     }
 
@@ -388,7 +423,7 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
                                     scanned = true
                                     poke()
                                     val step = PlayerMath.scanStepMs(System.currentTimeMillis() - began)
-                                    player.seekTo(PlayerMath.skip(player.positionMs.value, direction * step, player.durationMs.value))
+                                    seekPicture(PlayerMath.skip(positionNow(), direction * step, durationNow()))
                                     delay(PlayerMath.SCAN_TICK_MS)
                                 }
                             }
@@ -405,16 +440,21 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
         }
     }
 
-    /** Elapsed, the seek bar, remaining. Dragging shows the time and seeks when the finger rests. */
+    /**
+     * Elapsed, the seek bar, remaining (on the whole video's time when it is in parts, with
+     * "Part 2 of 8" between them). Dragging shows the time and seeks when the finger rests.
+     */
     @Composable
     private fun SeekRow() {
-        val position by player.positionMs.collectAsState()
-        val duration by player.durationMs.collectAsState()
+        val inside by player.positionMs.collectAsState()
+        val partDuration by player.durationMs.collectAsState()
+        val position = partStartMs + inside
+        val duration = wholeDuration(partDuration)
         val drag = dragFraction
         LaunchedEffect(drag) {
             if (drag == null) return@LaunchedEffect
             delay(SEEK_SETTLE_MS)
-            player.seekTo(PlayerMath.fractionToMs(drag, duration))
+            seekPicture(PlayerMath.fractionToMs(drag, duration))
             dragFraction = null
             save()
         }
@@ -439,6 +479,8 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
             ChapterTicks(duration)
             Row(Modifier.fillMaxWidth()) {
                 LightText(text = PlayerMath.timeLabel(shownMs), variant = LightTextVariant.Fine)
+                Spacer(Modifier.weight(1f))
+                Parts.label(Parts.indexAt(parts, shownMs), parts.size)?.let { LightText(text = it, variant = LightTextVariant.Fine, lighten = true) }
                 Spacer(Modifier.weight(1f))
                 LightText(text = PlayerMath.remainingLabel(shownMs, duration), variant = LightTextVariant.Fine)
             }
@@ -484,7 +526,7 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
                 lastTouchMs = System.currentTimeMillis()
             }
             if (FeatureFlags.AUDIO_ONLY) {
-                PlayerTextButton("Audio only") { enterAudioOnly(player.positionMs.value, player.isPlaying.value) }
+                PlayerTextButton("Audio only") { enterAudioOnly(positionNow(), player.isPlaying.value) }
             }
         }
     }
@@ -540,8 +582,14 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
             }
         }
         LaunchedEffect(ended, id) {
-            if (ended) onEnded()
+            if (ended) onPartEnded()
         }
+    }
+
+    /** The end of a part: the next part starts by itself; after the last one the title is done. */
+    private fun onPartEnded() {
+        val next = Parts.next(partIndex, parts.size) ?: return onEnded()
+        openPart(next, 0L, play = true)
     }
 
     private fun onEnded() {
@@ -553,29 +601,97 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
         if (wantsNext) nextUpStartedAt = System.currentTimeMillis()
     }
 
-    /** Opens [id]'s file at its saved place (in Audio only if asked). Anything wrong shows "Can't play this file". */
+    /**
+     * Opens [id] at its saved place (in Audio only if asked): the part that place is in, at the
+     * right second inside it. Anything wrong shows "Can't play this file" with the reason.
+     */
     private fun openCurrent(startInAudio: Boolean = false) {
         val found = videoFile()
-        if (found == null || !found.first.isFile) {
-            cantPlay = true
+        val title = found?.let { Parts.of(it.parts, it.file.name) }.orEmpty()
+        val missing = found?.let { f -> title.firstOrNull { !File(f.file.parentFile, it.file).isFile } }
+        if (found == null || missing != null) {
+            val file = found?.let { f -> missing?.let { File(f.file.parentFile, it.file) } ?: f.file }
+            showCantPlay(PlayErrors.FILE_MISSING, file, "The video file is not on the phone.")
             return
         }
-        val (file, runtimeMin) = found
-        fileBytes = file.length()
+        videoDir = found.file.parentFile
+        parts = title
         chapters = Chapters.clean(videoInfo()?.chapters.orEmpty(), videoInfo()?.durationSec)
         val saved = playback.position(id)
-        val start = if (playback.isWatched(id)) 0L else Resume.startPosition(saved?.positionMs ?: 0, (runtimeMin ?: 0) * 60_000L)
-        try {
-            player.setSpeed(Speed.snap(saved?.speed ?: firstPlaySpeed()))
-            player.setSource(file, start)
-            player.selectSubtitleTrack(null)
-            if (!startInAudio) player.play()
-        } catch (e: Exception) {
-            cantPlay = true
-            return
-        }
-        loadSidecars(file)
+        val known = Parts.totalMs(title).takeIf { it > 0 } ?: ((found.runtimeMin ?: 0) * 60_000L)
+        val start = if (playback.isWatched(id)) 0L else Resume.startPosition(saved?.positionMs ?: 0, known)
+        player.setSpeed(Speed.snap(saved?.speed ?: firstPlaySpeed()))
+        val (index, inside) = Parts.toPart(title, start)
+        if (!openPart(index, inside, play = !startInAudio)) return
+        loadSidecars(File(found.file.parentFile, Parts.wholeFileName(found.file.name)))
         if (startInAudio) enterAudioOnly(start, autoPlay = true, speed = Speed.snap(saved?.speed ?: firstPlaySpeed()))
+    }
+
+    /** Gives the picture player part [index] at [insideMs]. False (and "Can't play") when it can't. */
+    private fun openPart(index: Int, insideMs: Long, play: Boolean): Boolean {
+        val file = File(videoDir ?: return false, parts.getOrNull(index)?.file ?: return false)
+        if (!file.isFile) {
+            showCantPlay(PlayErrors.FILE_MISSING, file, "Part ${index + 1} of ${parts.size} is not on the phone.")
+            return false
+        }
+        partIndex = index
+        fileBytes = file.length()
+        try {
+            player.setSource(file, insideMs)
+            player.selectSubtitleTrack(null)
+            if (play) player.play()
+        } catch (e: Exception) {
+            showCantPlay(PlayErrors.reason(null, e.toString(), true), file, e.toString())
+            return false
+        }
+        return true
+    }
+
+    /** Seeks the picture to [wholeMs] on the whole video's time, opening another part if needed. */
+    private fun seekPicture(wholeMs: Long) {
+        val (index, inside) = Parts.toPart(parts, wholeMs.coerceAtLeast(0L))
+        if (index == partIndex) player.seekTo(inside) else openPart(index, inside, play = player.isPlaying.value)
+    }
+
+    /** The whole video's length: from the parts list, else the player's (one file). */
+    internal fun wholeDuration(partDurationMs: Long): Long =
+        if (parts.size > 1) Parts.totalMs(parts) else partDurationMs
+
+    /** "Can't play this file." with [reason], and an entry in the error log. */
+    private fun showCantPlay(reason: String, file: File?, detail: String) {
+        cantPlayReason = reason
+        cantPlay = true
+        val forId = id
+        val title = titleText()
+        WatchLibrary.inBackground { PlayerErrorLog.add(forId, reason, title, file, detail) }
+    }
+
+    /** The short reason for the player's [error]. */
+    private fun reasonFor(error: LightVideoError): String {
+        val file = currentFile()
+        val sent = parts.getOrNull(partIndex)?.let { videoPartBytes(partIndex) }
+        return PlayErrors.reason(error.message, error.detail, file?.isFile == true, file?.length() ?: 0L, sent)
+    }
+
+    /** Writes the player's [error] to the log once. */
+    private fun logPlayerError(error: LightVideoError) {
+        if (loggedError == error) return
+        loggedError = error
+        val reason = reasonFor(error)
+        val file = currentFile()
+        val forId = id
+        val title = titleText() + (Parts.label(partIndex, parts.size)?.let { " ($it)" } ?: "")
+        WatchLibrary.inBackground { PlayerErrorLog.add(forId, reason, title, file, error.detail) }
+    }
+
+    private fun currentFile(): File? = parts.getOrNull(partIndex)?.let { p -> videoDir?.let { File(it, p.file) } }
+
+    /** The size the PC sent part [index] at (from the json), or null when not known. */
+    private fun videoPartBytes(index: Int): Long? {
+        val library = WatchLibrary.state.value.library
+        val listed = library.movie(id)?.movie?.parts ?: library.episode(id)?.second?.episode?.parts ?: library.video(id)?.second?.info?.parts
+        if (!listed.isNullOrEmpty()) return listed.sortedBy { it.startSec }.getOrNull(index)?.bytes
+        return library.movie(id)?.movie?.bytes ?: library.video(id)?.second?.info?.bytes
     }
 
     private fun isYouTube() = WatchLibrary.state.value.library.video(id) != null
@@ -586,14 +702,16 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
      */
     internal fun enterAudioOnly(startMs: Long, autoPlay: Boolean, speed: Float = player.speed.value) {
         if (!FeatureFlags.AUDIO_ONLY || sound != null || cantPlay) return
-        val file = videoFile()?.first ?: return
+        val dir = videoDir ?: return
         save()
         player.pause()
         nextUpStartedAt = null
         panel = PlayerPanel.NONE
         locked = false
+        val (index, inside) = Parts.toPart(parts, startMs)
+        val files = parts.map { File(dir, it.file) }
         val opened = runCatching {
-            AudioOnlySound(sealedActivity, file, titleText(), startMs, speed, autoPlay, onLost = { leaveAudioOnly(resumePicture = false) })
+            AudioOnlySound(sealedActivity, files, titleText(), index, inside, speed, autoPlay, onLost = { leaveAudioOnly(resumePicture = false) })
         }.getOrNull() ?: return
         audioEndHandled = false
         sound = opened
@@ -606,7 +724,8 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
      */
     internal fun leaveAudioOnly(resumePicture: Boolean) {
         val current = sound ?: return
-        val position = AudioOnly.handoffPosition(current.currentMs(), current.durationMs.value)
+        val part = current.currentPart()
+        val inside = AudioOnly.handoffPosition(current.currentMs(), current.durationMs.value)
         val wasPlaying = current.isPlaying.value
         save()
         audioTicker?.cancel()
@@ -614,7 +733,7 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
         sound = null
         current.stop()
         player.setSpeed(current.speed.value)
-        player.seekTo(position)
+        if (part == partIndex) player.seekTo(inside) else openPart(part, inside, play = false)
         if (resumePicture && wasPlaying) player.play()
         poke()
     }
@@ -633,7 +752,8 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
                 lastSave = nowMs
             }
             wasPlaying = playing
-            val atEnd = current.ready.value && AudioOnly.isAtEnd(current.positionMs.value, current.durationMs.value, playing)
+            val lastPart = current.currentPart() >= current.partCount - 1
+            val atEnd = current.ready.value && lastPart && AudioOnly.isAtEnd(current.positionMs.value, current.durationMs.value, playing)
             if (atEnd && !audioEndHandled) onAudioEnded()
             audioEndHandled = atEnd
         }
@@ -657,8 +777,8 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
 
     /** Next (+1) or previous (-1) chapter. */
     private fun jumpChapter(direction: Int) {
-        val target = Chapters.jumpTarget(chapters, player.positionMs.value, direction) ?: return
-        player.seekTo(PlayerMath.skip(0, target, player.durationMs.value))
+        val target = Chapters.jumpTarget(chapters, positionNow(), direction) ?: return
+        seekPicture(PlayerMath.skip(0, target, durationNow()))
         save()
     }
 
@@ -680,6 +800,7 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
     internal fun playId(nextId: String) {
         save()
         nextUpStartedAt = null
+        partIndex = 0
         subtitleChoice = SubtitleChoice.Off
         subtitleOffsetMs = 0L
         panel = PlayerPanel.NONE
@@ -695,7 +816,7 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
 
     private fun restart() {
         nextUpStartedAt = null
-        player.seekTo(0)
+        if (partIndex == 0) player.seekTo(0) else openPart(0, 0L, play = false)
         player.play()
     }
 
@@ -704,9 +825,9 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
         when {
             current == null -> if (player.isPlaying.value) saveAndPause() else player.play()
             current.isPlaying.value -> saveAndPause()
-            AudioOnly.isAtEnd(current.positionMs.value, current.durationMs.value, isPlaying = false) -> {
-                current.seekTo(0)
-                current.play()
+            current.currentPart() >= current.partCount - 1 && AudioOnly.isAtEnd(current.positionMs.value, current.durationMs.value, isPlaying = false) -> {
+                seekActive(0L)
+                sound?.play()
             }
             else -> current.play()
         }
@@ -717,15 +838,46 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
         if (current != null) current.play() else player.play()
     }
 
-    private fun positionNow() = sound?.currentMs() ?: player.positionMs.value
+    /** Where it is now on the whole video's time (either player). */
+    internal fun positionNow(): Long {
+        val current = sound ?: return partStartMs + player.positionMs.value
+        return Parts.toWhole(parts, current.currentPart(), current.currentMs())
+    }
 
-    private fun durationNow() = sound?.durationMs?.value ?: player.durationMs.value
+    /** The whole video's length (0 while not known). */
+    internal fun durationNow(): Long = wholeDuration(sound?.durationMs?.value ?: player.durationMs.value)
 
-    /** Seeks whichever player is playing, then saves. */
+    /**
+     * Seeks whichever player is playing to [ms] on the whole video's time, then saves. In Audio
+     * only, a place in another part starts the sound again in that part (the screen is on).
+     */
     internal fun seekActive(ms: Long) {
         val current = sound
-        if (current != null) current.seekTo(ms) else player.seekTo(ms)
+        if (current == null) {
+            seekPicture(ms)
+        } else {
+            val (index, inside) = Parts.toPart(parts, ms.coerceAtLeast(0L))
+            if (index == current.currentPart()) current.seekTo(inside) else restartSoundAt(current, ms)
+        }
         save()
+    }
+
+    /** Audio only, to another part: a new sound player at [wholeMs], same speed, playing if it was. */
+    private fun restartSoundAt(current: AudioOnlySound, wholeMs: Long) {
+        val playing = current.isPlaying.value
+        val speed = current.speed.value
+        audioTicker?.cancel()
+        audioTicker = null
+        sound = null
+        current.stop()
+        val dir = videoDir ?: return
+        val (index, inside) = Parts.toPart(parts, wholeMs)
+        val opened = runCatching {
+            AudioOnlySound(sealedActivity, parts.map { File(dir, it.file) }, titleText(), index, inside, speed, playing, onLost = { leaveAudioOnly(resumePicture = false) })
+        }.getOrNull() ?: return
+        audioEndHandled = false
+        sound = opened
+        audioTicker = audioScope.launch { tickAudio(opened) }
     }
 
     internal fun togglePanel(which: PlayerPanel) {
@@ -808,15 +960,19 @@ class PlayerScreen(private val sealedActivity: SealedLightActivity, startId: Str
         val duration = durationNow()
         if (duration <= 0) return
         val speed = Speed.snap(current?.speed?.value ?: player.speed.value)
-        WatchLibrary.inBackground { playback.savePosition(forId, position, duration, speed, System.currentTimeMillis()) }
+        val part = if (parts.size > 1) Parts.indexAt(parts, position) + 1 else null
+        WatchLibrary.inBackground { playback.savePosition(forId, position, duration, speed, System.currentTimeMillis(), part) }
     }
 
-    /** The video file and the json runtime (for the 5 s rewind on reopen), or null. */
-    private fun videoFile(): Pair<File, Int?>? {
+    /** What the json says about the title's video: its (first) file, its parts, its runtime. */
+    private class TitleVideo(val file: File, val parts: List<com.jordan.watch.logic.VideoPart>, val runtimeMin: Int?)
+
+    /** The video file, its parts and the json runtime (for the 5 s rewind on reopen), or null. */
+    private fun videoFile(): TitleVideo? {
         val library = WatchLibrary.state.value.library
-        library.movie(id)?.let { return File(WatchPaths.root, "${it.folder}/${it.video}") to it.movie.runtimeMin }
-        library.episode(id)?.let { (_, e) -> return File(WatchPaths.root, "${e.folder}/${e.video}") to e.episode.runtimeMin }
-        library.video(id)?.let { (_, v) -> return File(WatchPaths.root, "${v.folder}/${v.file}") to v.info.durationMin }
+        library.movie(id)?.let { return TitleVideo(File(WatchPaths.root, "${it.folder}/${it.video}"), it.movie.parts, it.movie.runtimeMin) }
+        library.episode(id)?.let { (_, e) -> return TitleVideo(File(WatchPaths.root, "${e.folder}/${e.video}"), e.episode.parts, e.episode.runtimeMin) }
+        library.video(id)?.let { (_, v) -> return TitleVideo(File(WatchPaths.root, "${v.folder}/${v.file}"), v.info.parts, v.info.durationMin) }
         return null
     }
 

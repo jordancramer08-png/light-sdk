@@ -14,7 +14,7 @@ function Check([string]$name, [bool]$ok) {
 }
 
 $base = Join-Path ([IO.Path]::GetTempPath()) "wtest-rw-$PID"
-$names = 'WATCH_DRY_RUN', 'WATCH_YOUTUBE', 'WATCH_SOURCES', 'WATCH_BACKUP_DIR', 'WATCH_STAGING'
+$names = 'WATCH_DRY_RUN', 'WATCH_YOUTUBE', 'WATCH_SOURCES', 'WATCH_BACKUP_DIR', 'WATCH_STAGING', 'WATCH_YT_SAVED', 'WATCH_YT_LOOKUP'
 $old = @{}; foreach ($n in $names) { $old[$n] = [Environment]::GetEnvironmentVariable($n) }
 function Put([string]$root, [string]$rel) {
     $p = Join-Path $root $rel
@@ -29,6 +29,7 @@ try {
     $dry = Join-Path $base 'dry'; $w = Join-Path $dry 'Watch'
     $env:WATCH_DRY_RUN = $dry; $env:WATCH_YOUTUBE = Join-Path $base 'nothing'; $env:WATCH_SOURCES = Join-Path $base 'nothing'
     $env:WATCH_BACKUP_DIR = Join-Path $base 'backups'; $env:WATCH_STAGING = Join-Path $base 'staging'
+    $env:WATCH_YT_SAVED = 'off'; $env:WATCH_YT_LOOKUP = 'off'
 
     # --- no watched.json yet ---
     Put $w 'Movies\_Singles\Seen Film (2020)\movie.mp4'

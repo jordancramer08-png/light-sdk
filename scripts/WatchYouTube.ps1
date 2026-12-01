@@ -695,7 +695,8 @@ function Get-YouTubePlacesText {
 # region  JSON FOR THE PHONE  (see CLAUDE.md section 5)
 #---------------------------------------------------------------------------
 # $r: the ffprobe result of the sent file (Duration, Width, Height, VideoCodec, AudioCodec)
-function New-YouTubeVideoJson($info, $r, [string]$videoName, [string]$thumbName, [double]$bytes, $subFiles) {
+# $parts: the parts list (ConvertTo-PartsJson) when the video went in parts (Session 23), else $null.
+function New-YouTubeVideoJson($info, $r, [string]$videoName, [string]$thumbName, [double]$bytes, $subFiles, $parts = $null) {
     $thumb = $null; if ($thumbName) { $thumb = $thumbName }
     $chapters = @($info.Chapters | ForEach-Object { [ordered]@{ startSec = [int]$_.StartSec; title = $_.Title } })
     $langs = @(@($subFiles) | ForEach-Object { $_.Lang } | Select-Object -Unique)
@@ -707,6 +708,7 @@ function New-YouTubeVideoJson($info, $r, [string]$videoName, [string]$thumbName,
         thumb = $thumb; file = $videoName; bytes = [long]$bytes; subtitles = $langs
         sentAt = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss')
     }
+    if ($parts) { $o['parts'] = @($parts) }
     return ($o | ConvertTo-Json -Depth 5)
 }
 

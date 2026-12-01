@@ -36,7 +36,7 @@ Check 'no year = not readable'           ($null -eq (Get-OrderLineKey 'Iron Man'
 
 $base = Join-Path ([IO.Path]::GetTempPath()) "wtest-co-$PID"
 [void](New-Item -ItemType Directory -Force -Path $base)
-$names = 'WATCH_SOURCES', 'WATCH_DRY_RUN', 'WATCH_ORDERS', 'WATCH_TMDB', 'WATCH_PROBE_CACHE', 'WATCH_ENCODE_SPEED', 'WATCH_STAGING', 'WATCH_BACKUP_DIR', 'WATCH_YOUTUBE', 'WATCH_REPORT_DIR'
+$names = 'WATCH_SOURCES', 'WATCH_DRY_RUN', 'WATCH_ORDERS', 'WATCH_TMDB', 'WATCH_PROBE_CACHE', 'WATCH_ENCODE_SPEED', 'WATCH_STAGING', 'WATCH_BACKUP_DIR', 'WATCH_YOUTUBE', 'WATCH_REPORT_DIR', 'WATCH_YT_SAVED', 'WATCH_YT_LOOKUP'
 $old = @{}; foreach ($n in $names) { $old[$n] = [Environment]::GetEnvironmentVariable($n) }
 try {
     Write-Host 'Reading an order file'
@@ -134,7 +134,7 @@ try {
         $env:WATCH_SOURCES = $src; $env:WATCH_DRY_RUN = $dry; $env:WATCH_ORDERS = $orderFile; $env:WATCH_TMDB = 'off'
         $env:WATCH_PROBE_CACHE = Join-Path $base 'probe-cache.tsv'; $env:WATCH_ENCODE_SPEED = '2.0'
         $env:WATCH_STAGING = Join-Path $base 'staging'; $env:WATCH_BACKUP_DIR = Join-Path $base 'backups'; $env:WATCH_YOUTUBE = Join-Path $base 'no-youtube'
-        $env:WATCH_REPORT_DIR = Join-Path $base 'report'
+        $env:WATCH_REPORT_DIR = Join-Path $base 'report'; $env:WATCH_YT_SAVED = 'off'; $env:WATCH_YT_LOOKUP = 'off'
         $ErrorActionPreference = 'Continue'
         # 1 = send, A = all, D = done, 1 = Original, y = send, Q = quit
         $out = ("1`nA`nD`n1`ny`nQ`n" | powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Scripts 'Watch-Phone-Sync.ps1') 2>&1 | Out-String)

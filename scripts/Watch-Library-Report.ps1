@@ -2,7 +2,8 @@
 #  Watch - Library Report (PC side, read only)
 #  Looks at every video in the source folders (the same list as
 #  Watch-Phone-Sync: D:\Movies, D:\Marvel Entertainment, D:\TV, or
-#  WATCH_SOURCES=<folder>;<folder>) and marks each one against the
+#  WATCH_SOURCES=<folder>;<folder>, and since Session 23 the YouTube videos
+#  of option 7: D:\Youtube and the ones saved by hand) and marks each one against the
 #  Watch-safe rules (WatchSafe.ps1, phone_day\decoders.txt):
 #     OK                    - goes to the phone untouched
 #     Needs a quick fix     - copied into an MP4 / sound converted (minutes)
@@ -70,6 +71,7 @@ function New-ReportRow($lf, [double]$speed) {
     $root = [IO.Path]::GetFullPath($lf.Item.Root).TrimEnd('\')
     $group = $null; if ($lf.Kind -eq 'Movie') { $group = $lf.Item.Collection }
     if ($lf.Kind -eq 'Episode') { $group = $lf.Item.Title }
+    if ($lf.Kind -eq 'YouTube') { $group = $lf.Item.Channel }
     if (-not $group) { $group = '' }
     # A title found twice ends with "  (also in Movies)" (Find-Duplicates); the report puts that in Note
     $note = ''; $title = $lf.Label
@@ -78,6 +80,13 @@ function New-ReportRow($lf, [double]$speed) {
         $inner = $dup.Trim(); $note = 'same title is ' + $inner.Substring(1, $inner.Length - 2)   # "same title is also in Movies"
         if ($title.EndsWith($dup)) { $title = $title.Substring(0, $title.Length - $dup.Length) }
     }
+    $notes = @(); if ($note) { $notes += $note }
+    # Too long for the phone in one piece: sent in parts (Session 23)
+    $ix = Get-Mp4IndexBytes $f.FullName
+    if (Test-NeedsSplit $v.Duration $ix) { $notes += ("sent in {0} parts: {1}" -f (Get-PartCount $v.Duration $ix), (Get-LengthProblem $v.Duration $ix)) }
+    $shrunk = Get-ShrunkCopy $f $lf.Item.PhoneDir $lf.Base
+    if ($shrunk) { $notes += ("shrunk copy in {0} ({1}, {2}): Sync sends that" -f $StageRoot, $shrunk.Choice, (Format-Size $shrunk.Bytes)) }
+    $note = $notes -join '; '
     return [pscustomobject][ordered]@{
         Status = $v.Status; Title = $title; Source = $root; Kind = $lf.Kind
         Group = $group; File = $f.FullName.Substring($root.Length).TrimStart('\'); Type = $f.Extension.TrimStart('.').ToUpperInvariant()
@@ -159,7 +168,7 @@ function Main {
     Write-Title 'Watch - Library Report (read only: nothing is changed)'
     if (-not (Initialize-Ffmpeg 'Watch-Library-Report.cmd')) { return }
     Write-Step "Reading $($SourceRoots -join ', ')"
-    $items = @(Get-Library)
+    $items = @(Get-LibraryAndYouTube $false)    # the YouTube videos too; no questions asked
     $files = @(Get-LibraryFiles $items)
     if ($files.Count -eq 0) { Write-Warn2 '  No video files found.'; $script:Finished = $true; return }
     $bytes = 0.0; foreach ($lf in $files) { $bytes += $lf.File.Length }

@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.jordan.watch.logic.AudioOnly
+import com.jordan.watch.logic.Parts
 import com.jordan.watch.logic.PlayerMath
 import com.jordan.watch.logic.SleepTimer
 import com.jordan.watch.logic.Speed
@@ -55,15 +56,18 @@ import java.io.File
 
 /**
  * Audio only: one title's sound through the SDK's background ("detached") audio player. It
- * decodes only the sound and keeps playing with the screen off. It opens [file] at [startMs]
- * once the file's length is known (seeking earlier would land at 0). [onLost] runs if the
- * player can't open the file or the background service goes away, so the screen can go back
- * to the picture. [stop] ends it for good.
+ * decodes only the sound and keeps playing with the screen off. [files] are the title's parts
+ * in order (one file for most titles); they play as one queue, so the sound goes on into the
+ * next part by itself. It opens part [startIndex] at [startMs] (inside that part) once the
+ * part's length is known (seeking earlier would land at 0). [onLost] runs if the player can't
+ * open the file or the background service goes away, so the screen can go back to the
+ * picture. [stop] ends it for good.
  */
 class AudioOnlySound(
     sealedActivity: SealedLightActivity,
-    file: File,
+    files: List<File>,
     title: String,
+    startIndex: Int,
     private val startMs: Long,
     startSpeed: Float,
     autoPlay: Boolean,
@@ -74,15 +78,20 @@ class AudioOnlySound(
     private val _ready = MutableStateFlow(false)
     private var stopped = false
 
+    /** Where the sound is inside the part now playing, and that part's length. */
     val positionMs: StateFlow<Long> = player.positionMs
     val durationMs: StateFlow<Long> = player.durationMs
     val isPlaying: StateFlow<Boolean> = player.isPlaying
+    /** Which part is playing (0 = the first). */
+    val partIndex: StateFlow<Int> = player.currentMediaItemIndex
+    val partCount: Int = files.size
     /** True once the file is open at the right second. */
     val ready: StateFlow<Boolean> = _ready
     val speed = MutableStateFlow(Speed.snap(startSpeed))
 
     init {
-        player.setMediaQueue(listOf(LightAudioItem(LightAudioSource.FileSource(file), LightMediaMetadata(title = title))))
+        val items = files.map { LightAudioItem(LightAudioSource.FileSource(it), LightMediaMetadata(title = title)) }
+        player.setMediaQueue(items, startIndex.coerceIn(0, items.size - 1))
         player.speed = speed.value
         scope.launch {
             val length = withTimeoutOrNull(AudioOnly.OPEN_TIMEOUT_MS) { player.durationMs.first { it > 0 } }
@@ -101,8 +110,13 @@ class AudioOnlySound(
         }
     }
 
-    /** Where the sound is now (the start point until the file is open). */
+    /** Where the sound is now, inside its part (the start point until the file is open). */
     fun currentMs(): Long = if (_ready.value) positionMs.value else startMs
+
+    /** The part playing now (the start part until the file is open). */
+    fun currentPart(): Int = if (_ready.value) partIndex.value.coerceAtLeast(0) else startPart
+
+    private val startPart = startIndex.coerceIn(0, files.size - 1)
 
     fun play() = player.play()
 
@@ -140,9 +154,12 @@ internal fun PlayerScreen.AudioOnlyPage(sound: AudioOnlySound) {
     val ready by sound.ready.collectAsState()
     val playing by sound.isPlaying.collectAsState()
     val position by sound.positionMs.collectAsState()
-    val duration by sound.durationMs.collectAsState()
+    val partDuration by sound.durationMs.collectAsState()
+    val part by sound.partIndex.collectAsState()
     val speed by sound.speed.collectAsState()
-    val shownMs = if (ready) position else sound.currentMs()
+    // On the whole video's time when it is in parts
+    val shownMs = Parts.toWhole(parts, if (ready) part.coerceAtLeast(0) else sound.currentPart(), if (ready) position else sound.currentMs())
+    val duration = wholeDuration(partDuration)
     val title = remember(id) { titleText() }
     LightTheme(colors = LightThemeColors.Dark) {
         Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 1f.gridUnitsAsDp())) {
@@ -156,6 +173,7 @@ internal fun PlayerScreen.AudioOnlyPage(sound: AudioOnlySound) {
             OneLine(title, LightTextVariant.Subheading)
             Spacer(Modifier.height(0.5f.gridUnitsAsDp()))
             LightText(text = if (ready) AudioOnly.timeLine(shownMs, duration) else "Opening...", variant = LightTextVariant.Copy)
+            Parts.label(Parts.indexAt(parts, shownMs), parts.size)?.let { LightText(text = it, variant = LightTextVariant.Fine, lighten = true) }
             Spacer(Modifier.height(1f.gridUnitsAsDp()))
             LightTouchableProgressBar(
                 colors = LightThemeColors.Dark,

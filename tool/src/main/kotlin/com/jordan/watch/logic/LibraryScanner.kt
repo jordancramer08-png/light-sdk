@@ -85,7 +85,8 @@ class LibraryScanner(
         val show = if (old != null && old.fingerprint == print) old.show else readShow(folder)
         val oldEpisodes = old?.episodes.orEmpty().associateBy { it.folder + "/" + it.video }
         val episodes = subfolders(folder).flatMap { season ->
-            videoFiles(season).map { video ->
+            // An episode in parts (S01E01.part01.mp4, .part02 ...) is one episode: its first part
+            videoFiles(season).filterNot { Parts.isLaterPart(it.nameWithoutExtension) }.map { video ->
                 episodeEntry(season, video, show.id, oldEpisodes[relative(season) + "/" + video.name])
             }
         }
@@ -94,7 +95,7 @@ class LibraryScanner(
     }
 
     private fun episodeEntry(season: File, video: File, showId: String, old: EpisodeEntry?): EpisodeEntry {
-        val json = File(season, video.nameWithoutExtension + ".json")
+        val json = File(season, Parts.baseName(video.nameWithoutExtension) + ".json")
         val print = fingerprint(null, video, json)
         if (old != null && old.fingerprint == print) return old
         return EpisodeEntry(relative(season), video.name, print, readEpisode(json, showId))

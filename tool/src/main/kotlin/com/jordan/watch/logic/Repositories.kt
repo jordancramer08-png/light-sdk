@@ -47,8 +47,8 @@ class PlaybackRepository(private val store: StateStore) {
      * watched. [durationMs] may be 0 when the player doesn't know it yet.
      */
     @Synchronized
-    fun savePosition(id: String, positionMs: Long, durationMs: Long, speed: Float, nowMs: Long) {
-        _positions.value = _positions.value + (id to Position(positionMs.coerceAtLeast(0), speed, nowMs))
+    fun savePosition(id: String, positionMs: Long, durationMs: Long, speed: Float, nowMs: Long, part: Int? = null) {
+        _positions.value = _positions.value + (id to Position(positionMs.coerceAtLeast(0), speed, nowMs, part))
         if (!fake) tryWrite { store.savePositions(_positions.value) }
         if (Resume.isWatched(positionMs, durationMs)) markWatched(id, nowMs)
     }

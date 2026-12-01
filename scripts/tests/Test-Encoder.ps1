@@ -27,7 +27,8 @@ $ffmpeg = Find-Tool 'ffmpeg'; $ffprobe = Find-Tool 'ffprobe'
 if (-not $ffmpeg -or -not $ffprobe) { Write-Host '  (ffmpeg not found: encoder tests skipped)' -ForegroundColor Yellow; exit 0 }
 
 $names = 'WATCH_SOURCES', 'WATCH_DRY_RUN', 'WATCH_STAGING', 'WATCH_PROBE_CACHE', 'WATCH_ENCODE_SPEED', 'WATCH_BACKUP_DIR',
-    'WATCH_ENCODER', 'WATCH_TEST_BREAK_FAST', 'WATCH_HW_ENCODER', 'WATCH_TEST_HW', 'WATCH_TMDB', 'WATCH_REPORT_DIR'
+    'WATCH_ENCODER', 'WATCH_TEST_BREAK_FAST', 'WATCH_HW_ENCODER', 'WATCH_TEST_HW', 'WATCH_TMDB', 'WATCH_REPORT_DIR',
+    'WATCH_YOUTUBE', 'WATCH_YT_SAVED', 'WATCH_YT_LOOKUP'
 $old = @{}; foreach ($n in $names) { $old[$n] = [Environment]::GetEnvironmentVariable($n) }
 $base = Join-Path ([IO.Path]::GetTempPath()) "wtest-16-$PID"
 try {
@@ -40,6 +41,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'ffmpeg could not make the test AVI' }
     $srcMd5 = (Get-FileHash -LiteralPath $avi -Algorithm MD5).Hash
     $env:WATCH_SOURCES = $movies
+    $env:WATCH_YOUTUBE = Join-Path $base 'no-youtube'; $env:WATCH_YT_SAVED = 'off'; $env:WATCH_YT_LOOKUP = 'off'  # Session 23: these tools read YouTube too; never the real D:\Youtube or Downloads
     $env:WATCH_PROBE_CACHE = Join-Path $base 'probe-cache.tsv'
     $env:WATCH_ENCODE_SPEED = '2.0'
     $env:WATCH_BACKUP_DIR = Join-Path $base 'backups'

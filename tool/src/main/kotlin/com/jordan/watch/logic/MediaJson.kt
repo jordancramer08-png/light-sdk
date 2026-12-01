@@ -33,6 +33,8 @@ data class Movie(
     val audioCodec: String? = null,
     val bytes: Long? = null,
     val sentAt: String? = null,
+    /** A movie too long for the phone in one file: its parts in order ([file] is the first). */
+    val parts: List<VideoPart> = emptyList(),
 )
 
 /** One TV show, from show.json. */
@@ -67,6 +69,8 @@ data class Episode(
     val collection: String? = null,
     val collectionNumber: Int? = null,
     val collectionNumberChrono: Int? = null,
+    /** An episode too long for the phone in one file: its parts in order ([file] is the first). */
+    val parts: List<VideoPart> = emptyList(),
 )
 
 /**
@@ -100,7 +104,7 @@ object MediaJson {
     fun readEpisode(jsonFile: File, showId: String): Episode {
         val text = AtomicFile.readTextOrNull(jsonFile)
         parseOrNull(text, Episode.serializer())?.let { return it }
-        val code = jsonFile.nameWithoutExtension
+        val code = Parts.baseName(jsonFile.nameWithoutExtension)
         val match = episodeCode.matchEntire(code)
         val season = match?.groupValues?.get(1)?.toInt() ?: 0
         val episode = match?.groupValues?.get(2)?.toInt() ?: 0

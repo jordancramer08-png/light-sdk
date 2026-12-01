@@ -66,8 +66,8 @@ data class LibraryIndex(
     val channels: List<ChannelEntry> = emptyList(),
 ) {
     companion object {
-        /** Bump when the entries change meaning, so old saved indexes are thrown away. */
-        const val VERSION = 3
+        /** Bump when the entries change meaning, so old saved indexes are thrown away. (4: parts, Session 23) */
+        const val VERSION = 4
     }
 }
 

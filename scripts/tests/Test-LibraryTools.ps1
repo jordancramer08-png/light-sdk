@@ -124,10 +124,13 @@ $recs = @(
     (Rec 'D:\Movies\f.mp4' '.mp4' 'Movie' 'D:\Movies' @('aac') 1080)
     (Rec 'D:\Movies\short.mp4' '.mp4' 'Movie' 'D:\Movies' @('aac') 1080 30)
     (Rec 'D:\Movies\TV\x S01E01.mp4' '.mp4' 'Episode' 'D:\TV' @('aac') 720)
-    (Rec 'D:\Marvel Entertainment\Loki S01E01.mkv' '.mkv' 'Episode' 'D:\Marvel Entertainment' @('eac3') 1080))
+    (Rec 'D:\Marvel Entertainment\Loki S01E01.mkv' '.mkv' 'Episode' 'D:\Marvel Entertainment' @('eac3') 1080)
+    (Rec 'D:\Youtube\Chan\Chan - 2026-01-01 - V (AAAAAAAAAAA).mp4' '.mp4' 'YouTube' 'D:\Youtube' @('aac') 360))
 $picks = Select-SmokeExamples $recs
 $by = @{}; foreach ($p in $picks) { $by[$p.Name] = $p.Record }
-Check 'seven kinds, in order'           ($picks.Count -eq 7 -and $picks[0].Name -eq 'MP4 with AAC sound' -and $picks[6].Name -eq 'Marvel TV episode')
+Check 'nine kinds, in order'            ($picks.Count -eq 9 -and $picks[0].Name -eq 'MP4 with AAC sound' -and $picks[6].Name -eq 'Marvel TV episode' -and $picks[7].Name -eq 'YouTube video' -and $picks[8].Name -eq 'Video in parts')
+Check 'YouTube = the YouTube video'     ($by['YouTube video'].Path -like 'D:\Youtube\*')
+Check 'parts clip = the MP4 left over (picked last)' ($by['Video in parts'].Path -eq 'D:\Movies\TV\x S01E01.mp4')
 Check 'MP4 with AAC = a.mp4'            ($by['MP4 with AAC sound'].Path -eq 'D:\Movies\a.mp4')
 Check 'MKV = b.mkv'                     ($by['MKV file'].Path -eq 'D:\Movies\b.mkv')
 Check 'AVI = c.avi'                     ($by['Former AVI'].Path -eq 'D:\Movies\c.avi')
@@ -135,7 +138,7 @@ Check 'AC3 = d.mkv (b.mkv already used)' ($by['Former AC3 sound'].Path -eq 'D:\M
 Check '720p = e.mp4 (d.mkv already used)' ($by['720p picture'].Path -eq 'D:\Movies\e.mp4')
 Check '1080p = f.mp4 (short one skipped)' ($by['1080p picture'].Path -eq 'D:\Movies\f.mp4')
 Check 'TV episode comes from Marvel'    ($by['Marvel TV episode'].Path -like 'D:\Marvel*')
-Check 'every file used once'            (@($picks | ForEach-Object { $_.Record.Path } | Select-Object -Unique).Count -eq 7)
+Check 'every file used once'            (@($picks | ForEach-Object { $_.Record.Path } | Select-Object -Unique).Count -eq 9)
 $none = Select-SmokeExamples @((Rec 'D:\Movies\a.mp4' '.mp4'))
 Check 'missing kinds come back empty'   ($none[0].Record -and -not $none[2].Record)
 Check 'clip starts 5 min in'            ((Get-ClipStart 6000) -eq 300)
@@ -212,7 +215,7 @@ if ($RulesOnly -or -not $ffmpeg) {
     $base = Join-Path ([IO.Path]::GetTempPath()) "wtest-11b-$PID"
     $src = Join-Path $base 'src'; $dry = Join-Path $base 'dry'; $stageDir = Join-Path $base 'staging'; $rep = Join-Path $base 'report'
     $old = @{}
-    foreach ($n in 'WATCH_SOURCES', 'WATCH_DRY_RUN', 'WATCH_STAGING', 'WATCH_REPORT_DIR', 'WATCH_PROBE_CACHE', 'WATCH_ENCODE_SPEED', 'WATCH_BACKUP_DIR', 'WATCH_ENCODER', 'WATCH_TEST_BREAK_FAST', 'WATCH_HW_ENCODER', 'WATCH_TEST_HW') { $old[$n] = [Environment]::GetEnvironmentVariable($n) }
+    foreach ($n in 'WATCH_SOURCES', 'WATCH_DRY_RUN', 'WATCH_STAGING', 'WATCH_REPORT_DIR', 'WATCH_PROBE_CACHE', 'WATCH_ENCODE_SPEED', 'WATCH_BACKUP_DIR', 'WATCH_ENCODER', 'WATCH_TEST_BREAK_FAST', 'WATCH_HW_ENCODER', 'WATCH_TEST_HW', 'WATCH_YOUTUBE', 'WATCH_YT_SAVED', 'WATCH_YT_LOOKUP') { $old[$n] = [Environment]::GetEnvironmentVariable($n) }
     try {
         Write-Host 'Making synthetic videos (about a minute)...'
         $movies = Join-Path $src 'Movies'; $marvel = Join-Path $src 'Marvel Entertainment'
@@ -237,6 +240,7 @@ if ($RulesOnly -or -not $ffmpeg) {
         $before = Get-Snapshot
 
         $env:WATCH_SOURCES = "$movies;$marvel"
+        $env:WATCH_YOUTUBE = Join-Path $base 'no-youtube'; $env:WATCH_YT_SAVED = 'off'; $env:WATCH_YT_LOOKUP = 'off'  # Session 23: these tools read YouTube too; never the real D:\Youtube or Downloads
         $env:WATCH_HW_ENCODER = 'off'   # same results on a PC whose graphics chip works (Session 16 tests turn it on)
         $env:WATCH_REPORT_DIR = $rep
         $env:WATCH_PROBE_CACHE = Join-Path $base 'probe-cache.tsv'

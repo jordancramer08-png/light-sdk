@@ -335,17 +335,22 @@ $SmokeKinds = @(
     @{ Name = '720p picture';       Test = { param($x) $x.Height -ge 690 -and $x.Height -le 760 } }
     @{ Name = '1080p picture';      Test = { param($x) $x.Height -ge 1000 -and $x.Height -le 1090 } }
     @{ Name = 'Marvel TV episode';  Test = { param($x) $x.Kind -eq 'Episode' -and $x.Root -match 'Marvel' } }
+    @{ Name = 'YouTube video';      Test = { param($x) $x.Kind -eq 'YouTube' } }
+    # Session 23: a 60-second clip sent in 3 parts of 20 s, to try parts on the phone.
+    # Picks last, from what the others left.
+    @{ Name = 'Video in parts';     Test = { param($x) $x.Ext -eq '.mp4' -and $x.Duration -ge 300 }; Last = $true }
 )
 
-# Picks one real file per kind, each file used once. $records: @{ Path; Ext; Kind (Movie/Episode);
+# Picks one real file per kind, each file used once. $records: @{ Path; Ext; Kind (Movie/Episode/YouTube);
 # Root; AudioCodecs; Height; Duration }. Files shorter than a minute are skipped.
 # Returns one @{ Name; Record } per kind ($null Record = none found).
 function Select-SmokeExamples($records) {
     $used = @{}
     $chosen = @{}
     $pool = @($records | Where-Object { $_ -and $_.Duration -ge 60 } | Sort-Object Path)
-    # The rarest kinds choose first, so a common one (1080p) doesn't take the only Marvel episode
-    $byRarity = @($SmokeKinds | Sort-Object { $k = $_; @($pool | Where-Object { & $k.Test $_ }).Count }, { [array]::IndexOf($SmokeKinds, $_) })
+    # The rarest kinds choose first, so a common one (1080p) doesn't take the only Marvel episode;
+    # a kind marked Last chooses after all the others
+    $byRarity = @($SmokeKinds | Sort-Object { [bool]$_['Last'] }, { $k = $_; @($pool | Where-Object { & $k.Test $_ }).Count }, { [array]::IndexOf($SmokeKinds, $_) })
     foreach ($k in $byRarity) {
         $pick = $null
         foreach ($x in $pool) {

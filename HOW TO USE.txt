@@ -234,21 +234,33 @@ Watch-Library-Report.cmd
   What: a read-only report of your whole video library: which titles are
         ready for the phone, which need fixing, sizes and times. Opens in
         your browser (saved in phone_day\library-report.html).
+        Since 1 December 2026 it lists your YouTube videos too, and its Note
+        column says when a video goes to the phone in parts or has a shrunk
+        copy in D:\Watch-Staging.
   Steps: plug in the D: drive, double-click, wait, the report opens.
 
 Watch-Why-Wont-It-Play.cmd
-  What: checks one title that won't play: the original file and the copy
-        on the phone. Says what is wrong and, if you agree, fixes and resends.
+  What: checks one title that won't play: the original file, the copy in
+        D:\Watch-Staging if there is one (a shrunk copy - that is the one
+        Watch-Phone-Sync sends), the copy on the phone, and what Watch wrote
+        in its error log on the phone. Says what is wrong and, if you agree,
+        fixes and resends. Lists movies, TV AND YouTube videos (YouTube under
+        a heading per channel, tagged [YouTube]).
   Steps:
     1. Plug in the D: drive (and the phone, to check the phone's copy).
     2. Double-click it.
-    3. Type words from the title to search, type its number to pick it,
-       then D and Enter. (Q quits.)
-    4. Answer the questions.
+    3. Type words from the title to search (for example: kingdom), type its
+       number to pick it, then D and Enter. (Q quits.)
+    4. Read the checks. "What Watch said on the phone" shows the reason the
+       phone gave the last time it couldn't play it. The whole phone log is
+       copied to the logs folder as phone-player-errors-<date>.txt.
+    5. Answer the questions.
 
 Watch-Smoke-Test.cmd
-  What: a test: cuts 20-second clips of 7 kinds of file, converts them and
-        sends them to the phone, then prints a checklist to try on the phone.
+  What: a test: cuts 20-second clips of 8 kinds of file (one is a YouTube
+        video), converts them and sends them to the phone, plus one
+        60-second clip sent in 3 parts (to try a video in parts), then
+        prints a checklist to try on the phone.
   When: after changing anything, to check playback quickly.
   Steps: plug in the D: drive and the phone, double-click, then follow the
         checklist (also saved as phone_day\smoke-test.txt).
@@ -289,9 +301,45 @@ Watch-Shrink-Video.cmd   (added 30 November 2026)
   size. If the original file changes, the small copy is no longer used.
   A video that can't be read (damaged, or still downloading) is skipped
   with the reason; the others carry on.
+  A video longer than 5 hours is cut into parts of about 2 hours (see
+  "LONG VIDEOS GO IN PARTS" below). A video you shrank BEFORE 1 December
+  2026: pick it again with the same size and it is only cut into parts
+  (a few minutes, no shrinking again).
 
 The .ps1 files in scripts are the engines behind these. Don't run them
 directly. scripts\tests holds their tests.
+
+-------------------------------------------------------------------------
+LONG VIDEOS GO IN PARTS (added 1 December 2026)
+-------------------------------------------------------------------------
+
+Why: the phone's player reads a video's whole "index" (its table of
+  contents) into memory before it plays. A 16-hour video has a 75.6 MB
+  index, too big: the phone said "Can't play this file". A 4.8-hour video
+  (16.5 MB index) plays fine.
+
+What happens now: Watch-Phone-Sync and Watch-Shrink-Video cut any video
+  longer than 5 hours (or with an index over 20 MB) into parts of about 2
+  hours: video.part01.mp4, video.part02.mp4 ... Nothing is re-encoded: the
+  picture and sound are copied as they are. Cuts are at chapter starts when
+  the video has chapters near the cut. Each part gets its own small index
+  (the 16-hour video: 8 parts, about 8 MB index each). Before sending, every
+  part is checked, and together they must be as long as the original.
+
+On the phone it is still ONE video: one entry in the library, the seek bar
+  is the whole video, "Part 2 of 8" shows under the seek bar, the next part
+  starts by itself, chapters work, and Watch remembers the part and the
+  second where you stopped. Audio only goes on into the next part too.
+
+Your 16-hour Kingdom Hearts video: double-click Watch-Phone-Sync.cmd,
+  option 7, pick it (type kingdom). It is sent in 8 parts. (Or run
+  Watch-Shrink-Video on it first with the same size, 3 = 480p: it only
+  cuts the shrunk copy into parts, so later sends are a plain copy.)
+
+When the phone can't play a file it now says why under "Can't play this
+  file." (for example "Out of memory", "Bad index", "File missing" or
+  "Cut off") and writes the details to /sdcard/Watch/.logs/player-errors.txt.
+  Watch-Why-Wont-It-Play.cmd reads that log for you.
 
 -------------------------------------------------------------------------
 FASTER CONVERTING (the "hardware encoder", added 30 November 2026)

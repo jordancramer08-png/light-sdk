@@ -45,6 +45,10 @@ echo === Shrink Video: sizes, 60 to 30, shrunk copies sent by Sync (needs ffmpeg
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-ShrinkVideo.ps1"
 if errorlevel 1 set FAILED=1
 echo.
+echo === Long videos in parts + YouTube in every tool (needs ffmpeg, about 3 minutes) ===
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-LongVideos.ps1"
+if errorlevel 1 set FAILED=1
+echo.
 echo === Library tools tests (rules only) ===
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tests\Test-LibraryTools.ps1" -RulesOnly
 if errorlevel 1 set FAILED=1

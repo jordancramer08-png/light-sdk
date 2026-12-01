@@ -27,6 +27,11 @@
 #  just a copy. Send uses a staged copy whenever its source is unchanged.
 #  A copy made by Watch-Shrink-Video.cmd counts at any quality, and the send
 #  list shows its smaller size with "(shrunk copy)" (Session 22).
+#  Pre-convert lists the YouTube videos too (Session 23).
+#
+#  Long videos (Session 23): a video longer than 5 hours, or whose MP4 index
+#  is over 20 MB, goes to the phone in parts of about 2 hours (no
+#  re-encoding; video.part01.mp4 ...). The app plays them as one video.
 #
 #  The shared code (scan, check, fix, TMDB, send) is in WatchCommon.ps1.
 #
@@ -61,13 +66,15 @@ function Show-WhatItDoes {
     Write-Host '    3. Backup / 4. Restore: copies Watch''s saved places (.state) to and'
     Write-Host '       from Documents\Watch-Backups on this PC.'
     Write-Host '    5. Grant: lets Watch read its files on the phone.'
-    Write-Host "    6. Pre-convert: converts picked titles into $StageRoot on this PC"
-    Write-Host '       (works without the phone), so a later send is just a copy.'
+    Write-Host "    6. Pre-convert: converts picked titles and YouTube videos into $StageRoot"
+    Write-Host '       on this PC (works without the phone), so a later send is just a copy.'
     Write-Host "    7. YouTube: lists the videos in $YouTubeRoot (and the ones saved by hand in"
     Write-Host '       Downloads) by channel, you pick, and they go'
     Write-Host '       to /sdcard/Watch/YouTube with their pictures, captions and chapters.'
     Write-Host '    8. Remove watched: lists everything on the phone you have finished and'
     Write-Host '       frees the space (keeps watched marks and positions).'
+    Write-Host '  A video longer than 5 hours is sent in parts of about 2 hours; the phone plays'
+    Write-Host '  them as one video.'
     Write-Host '  The source folders are never changed.'
 }
 
@@ -173,7 +180,7 @@ function Invoke-Stage {
     Write-Note '  Converts on this PC now (one file at a time), so a later send is just a copy.'
     Write-Note '  The 50 GB phone cap applies when you send, not here. Source folders are never changed.'
     Write-Step "Reading $($SourceRoots -join ', ') (read only)"
-    $items = @(Get-Library)
+    $items = @(Get-LibraryAndYouTube)    # the YouTube videos too (Session 23)
     if ($items.Count -eq 0) { Write-Warn2 '  Nothing found.'; return }
     $items = @(Select-Library $items)   # "Which library?" when more than one has titles
     $picked = @(Select-Titles $items @{ Used = 0.0; Free = $null } 'Pick what to pre-convert on this PC' $false)
@@ -239,7 +246,7 @@ function Invoke-Stage {
             if ($doneEst -gt 60) { $left = $left * ($watch.Elapsed.TotalSeconds / $doneEst) }
             Write-Step ("{0} of {1}: {2}   (about {3} left in total)" -f ($i + 1), $todo.Count, $p.Label, (Format-Duration $left))
             try {
-                $res = Invoke-StageFile $p.File $p.Item.PhoneDir $p.Base $quality
+                $res = Invoke-StageFile $p.File $p.Item.PhoneDir $p.Base $quality (Get-ItemChapters $p.Item)
                 if ($res.What -eq 'staged') { $made++; Write-Good ("  Pre-converted ({0})." -f (Format-Size $res.Bytes)) }
                 else { Write-Note "  Nothing to do ($($res.What))." }
             } catch {

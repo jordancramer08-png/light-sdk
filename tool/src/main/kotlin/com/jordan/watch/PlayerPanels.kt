@@ -176,6 +176,7 @@ private fun PlayerScreen.chooseSubtitles(choice: SubtitleChoice) {
 @Composable
 internal fun PlayerScreen.SubtitleLayer() {
     val position by player.positionMs.collectAsState()
+    val wholeMs = partStartMs + position   // .srt files are timed on the whole video (a video in parts)
     val fromPlayer by player.subtitleText.collectAsState()
     val files by sidecars.collectAsState()
     val s by settings.settings.collectAsState()
@@ -188,7 +189,7 @@ internal fun PlayerScreen.SubtitleLayer() {
     val text = when (val c = subtitleChoice) {
         SubtitleChoice.Off -> ""
         is SubtitleChoice.Embedded -> embeddedShown
-        is SubtitleChoice.Sidecar -> files.getOrNull(c.index)?.let { Subtitles.textAt(it.cues, position, subtitleOffsetMs) } ?: ""
+        is SubtitleChoice.Sidecar -> files.getOrNull(c.index)?.let { Subtitles.textAt(it.cues, wholeMs, subtitleOffsetMs) } ?: ""
     }
     if (text.isEmpty()) return
     val (align, gap) = when (s.subtitlePosition) {

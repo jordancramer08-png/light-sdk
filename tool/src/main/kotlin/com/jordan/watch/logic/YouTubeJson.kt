@@ -34,6 +34,8 @@ data class YouTubeVideo(
     /** Language codes of the sidecar .srt files ("en", "es"). */
     val subtitles: List<String> = emptyList(),
     val sentAt: String? = null,
+    /** A video too long for the phone in one file: its parts in order ([file] is the first). */
+    val parts: List<VideoPart> = emptyList(),
 ) {
     /** The upload date as "2026-05-01", or null when unknown. */
     val uploadDay: String?

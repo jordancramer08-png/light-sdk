@@ -5,6 +5,8 @@
 #  Settings, the source-folder scan, the library check (ffprobe, cached in
 #  private\probe-cache.tsv), fixing (ffmpeg), TMDB, json, delivery to the
 #  phone or the dry-run folder, menus, sending and the PC staging folder.
+#  Videos too long for the phone in one piece are sent in parts (Session 23,
+#  region PARTS; the rules are in WatchSafe.ps1).
 #  Nothing here ever writes inside a source folder (Assert-SafeTarget).
 #===========================================================================
 #---------------------------------------------------------------------------
@@ -42,6 +44,7 @@ $BackupRoot  = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Watch-Ba
 if ($env:WATCH_BACKUP_DIR) { $BackupRoot = $env:WATCH_BACKUP_DIR }
 $WorkDir  = Join-Path ([IO.Path]::GetTempPath()) "watch-$Stamp"
 
+$YouTubeLibraryName = 'YouTube'   # the library name of YouTube videos in shared lists
 $VideoExts   = @('.mp4', '.m4v', '.mkv', '.webm', '.mov', '.avi', '.wmv', '.mpg', '.mpeg', '.ts', '.flv')
 . (Join-Path $PSScriptRoot 'WatchSafe.ps1')     # the Watch-safe rules (CLAUDE.md section 8)
 . (Join-Path $PSScriptRoot 'LibraryRules.ps1')  # report, staging, smoke test, why-won't-it-play rules
@@ -457,6 +460,38 @@ function Restore-Items($saved) {
     }
 }
 
+# Every title Watch can send: the source folders, then the YouTube videos (the same scan as
+# Watch-Phone-Sync option 7). The YouTube ones get library "YouTube", tag "[YouTube]" and a
+# heading per channel ("YouTube > <Channel>"), so the "Which library?" question offers
+# "YouTube only" and typing "youtube" finds them. (Session 23: Why-Wont-It-Play, Library
+# Report, Smoke Test and Pre-convert use it.) $askLookup = $false: never ask about looking up
+# missing details (a report that must not stop for questions).
+function Get-LibraryAndYouTube([bool]$askLookup = $true) {
+    $all = @(Get-Library)
+    Write-Step "Reading $(Get-YouTubePlacesText) (read only)"
+    $old = $env:WATCH_YT_LOOKUP
+    if (-not $askLookup) { $env:WATCH_YT_LOOKUP = 'off' }
+    try { $yt = @(Get-YouTubeItems) } finally { $env:WATCH_YT_LOOKUP = $old }
+    foreach ($it in $yt) { Set-YouTubeLibrary $it }
+    if ($yt.Count -gt 0) { Write-Note "  $($yt.Count) YouTube video(s) that can be sent." }
+    return @($all + $yt)
+}
+
+# Chapter starts (seconds) to cut a long video at: a YouTube video's chapters; $null = the
+# chapters inside the file (Complete-WatchSafe reads those).
+function Get-ItemChapters($item) {
+    if ($item.Kind -eq 'YouTube') { return @(@($item.Info.Chapters) | ForEach-Object { $_.StartSec }) }
+    return $null
+}
+
+# Library name, tag, heading and search words of one YouTube menu item.
+function Set-YouTubeLibrary($item) {
+    Set-ItemProp $item 'Library' $YouTubeLibraryName
+    Set-ItemProp $item 'LibraryTag' (Get-LibraryTag $YouTubeLibraryName)
+    Set-ItemProp $item 'Group' "$YouTubeLibraryName > $($item.Channel)"
+    Set-ItemProp $item 'Search' ((Get-Prop $item 'Search') + ' ' + (Fold "$YouTubeLibraryName $($item.Channel)"))
+}
+
 # The same title in two places: warn once here; the menu won't let both be picked.
 # The warning names every library holding it; each row says where the OTHER copy is
 # ("[Marvel] Iron Man (2008) ... (also in Movies)"), so the row shows both libraries.
@@ -710,10 +745,11 @@ function Get-PhoneEpisodes {
         $f = "$f".Trim()
         if ($f -notmatch '^(TV/[^/]+/[^/]+)/([^/.][^/]*)\.(mp4|mkv|m4v|avi|webm|mov)$') { continue }
         $key = $Matches[1]; $base = $Matches[2]
+        $base = $base -replace '\.part\d+$', ''   # an episode in parts: S01E01.part02 is S01E01
         # A video not named S01E01 is unclear: "?name" never matches a watched id, so the season stays.
         $code = "?$base"; if ($base -match '^S\d+E\d+$') { $code = $base.ToUpperInvariant() }
         if (-not $seasons.ContainsKey($key)) { $seasons[$key] = New-Object System.Collections.Generic.List[string] }
-        $seasons[$key].Add($code)
+        if (-not $seasons[$key].Contains($code)) { $seasons[$key].Add($code) }
     }
     return $seasons
 }
@@ -770,6 +806,7 @@ function Test-Media([string]$path, [string]$quality) {
         MainVideo = $null; Cover = $null; Audio = @(); BadAudio = @(); Subs = @()
         EncodeVideo = $false; Shrink = $false; MaxHeight = $SafeMaxHeight; OutExt = '.mp4'
         NeedsWork = $false; Estimate = [double](Get-Item -LiteralPath $path).Length
+        IndexBytes = 0.0; SplitParts = 0
     }
     $sp = Get-SourceProbe $path
     $p = $sp.Probe
@@ -809,9 +846,16 @@ function Test-Media([string]$path, [string]$quality) {
     if ($r.BadAudio.Count -gt 0) { $r.Actions += 'convert the sound to AAC (5.1 stays 5.1, more is mixed to stereo)' }
     if ($r.Subs.Count -gt 0) { $r.Actions += "save $($r.Subs.Count) subtitle track(s) as .srt next to the video" }
     if ($r.Cover) { $r.Actions += 'save the cover as poster.jpg and strip it from the video' }
+    # Too long for the phone in one piece: sent in parts (decided again on the finished file)
+    if ($ext -eq '.mp4') { $r.IndexBytes = Get-Mp4IndexBytes $path }
+    if (Test-NeedsSplit $r.Duration $r.IndexBytes) {
+        $r.SplitParts = Get-PartCount $r.Duration $r.IndexBytes
+        $r.Notes += Get-LengthProblem $r.Duration $r.IndexBytes
+    }
     $r.NeedsWork = $r.Shrink -or ($r.Problems.Count -gt 0)
     if ($r.NeedsWork -and -not $r.EncodeVideo -and $r.BadAudio.Count -eq 0) { $r.Actions += 'copy into a Watch-safe MP4 (no quality loss)' }
     if (-not $r.NeedsWork) { $r.Actions += 'none - already Watch-safe, sent untouched' }
+    if ($r.SplitParts -gt 0) { $r.Actions += ("send it in parts of about {0} (no re-encoding; each part gets its own index)" -f (Format-Hours $PartTargetSec)) }
     return $r
 }
 
@@ -963,7 +1007,7 @@ function Invoke-FixWithFallback($r, [string]$quality, [string]$outDir, [string]$
         $out = $null; $why = $null
         try { $out = Invoke-Fix $r $quality $outDir $baseName $plan[$i] }
         catch { $why = "$_" }
-        if ($out) { $why = Get-WatchSafeRefusal $out $r }
+        if ($out) { $why = Get-WatchSafeRefusal $out $r $true }   # (too long in one piece is fixed after: Complete-WatchSafe splits it)
         if ($out -and -not $why -and $plan[$i] -eq $HwEncoderName) { $why = Get-HwFileRefusal $out $k }
         $step = Get-FallbackStep ([bool]$out) $why $i $plan.Count
         if ($step -eq 'done') {
@@ -1042,21 +1086,23 @@ function Get-PlayLength([string]$path, [double]$formatDur) {
 }
 
 # Why a finished file must not be sent (the ffprobe send gate), or $null when it is fine.
-function Get-WatchSafeRefusal([string]$path, $r) {
+# $noLimits: don't apply the length limits (the file is about to be split into parts).
+function Get-WatchSafeRefusal([string]$path, $r, [bool]$noLimits = $false) {
     $p = Get-Probe $path
     $ext = [IO.Path]::GetExtension($path).ToLowerInvariant()
     $boxes = @(); if ($p -and $ext -eq '.mp4') { $boxes = Get-Mp4BoxOrder $path }
-    $why = Get-SendRefusal $p $boxes $ext $r.Duration
+    $ix = -1.0; if (-not $noLimits) { $ix = Get-Mp4IndexBytes $path }
+    $why = Get-SendRefusal $p $boxes $ext $r.Duration $ix
     if ($why) {
         # Subtitle tracks can run a few seconds past the picture; they are left out, so measure without them
         $playLen = Get-PlayLength $r.Path $r.Duration
-        if ($playLen -ne $r.Duration) { $why = Get-SendRefusal $p $boxes $ext $playLen }
+        if ($playLen -ne $r.Duration) { $why = Get-SendRefusal $p $boxes $ext $playLen $ix }
     }
     return $why
 }
 
-function Confirm-WatchSafe([string]$path, $r) {
-    $why = Get-WatchSafeRefusal $path $r
+function Confirm-WatchSafe([string]$path, $r, [switch]$NoLimits) {
+    $why = Get-WatchSafeRefusal $path $r ([bool]$NoLimits)
     if ($why) { throw "NOT SENT - $why." }
     $p = Get-Probe $path
     $st = Split-Streams $p
@@ -1319,7 +1365,8 @@ function Get-Collection($item, $meta) {
     return (Get-Meta $meta 'Collection' $item.Collection)
 }
 
-function New-MovieJson($item, $r, [string]$videoName, [bool]$hasPoster, [double]$bytes, $meta, [bool]$hasBackdrop) {
+# $parts: the parts list (ConvertTo-PartsJson) when the movie went in parts, else $null.
+function New-MovieJson($item, $r, [string]$videoName, [bool]$hasPoster, [double]$bytes, $meta, [bool]$hasBackdrop, $parts = $null) {
     $ac = $r.AudioCodec; $vc = $r.VideoCodec; $w = $r.Width; $h = $r.Height   # measured on the sent file
     $poster = $null; if ($hasPoster) { $poster = 'poster.jpg' }
     $backdrop = $null; if ($hasBackdrop) { $backdrop = 'backdrop.jpg' }
@@ -1341,6 +1388,7 @@ function New-MovieJson($item, $r, [string]$videoName, [bool]$hasPoster, [double]
         $o['collectionNumber'] = Get-Prop $item 'ReleaseNo'
         $o.Insert(6, 'collectionNumberChrono', (Get-Prop $item 'StoryNo'))
     }
+    if ($parts) { $o['parts'] = @($parts) }
     return ConvertTo-Json2 $o
 }
 
@@ -1355,7 +1403,7 @@ function New-ShowJson($item, $meta, [bool]$hasPoster, [bool]$hasBackdrop) {
 }
 
 # $tmdbEp: TMDB's episode, or $null. The file's own episode title wins over TMDB's.
-function New-EpisodeJson($item, $ep, $r, [string]$videoName, $tmdbEp, [string]$still) {
+function New-EpisodeJson($item, $ep, $r, [string]$videoName, $tmdbEp, [string]$still, $parts = $null) {
     $code = 'S{0:D2}E{1:D2}' -f $ep.Season, $ep.Episode
     $title = $ep.Title
     $tmdbName = [string](Get-Prop $tmdbEp 'name')
@@ -1374,6 +1422,7 @@ function New-EpisodeJson($item, $ep, $r, [string]$videoName, $tmdbEp, [string]$s
         $o['collectionNumber'] = Get-Prop $item 'ReleaseNo'
         $o['collectionNumberChrono'] = Get-Prop $item 'StoryNo'
     }
+    if ($parts) { $o['parts'] = @($parts) }
     return ConvertTo-Json2 $o
 }
 #endregion
@@ -1575,15 +1624,22 @@ function Send-Items($picked, $info) {
 }
 
 # Makes one file Watch-safe in $stage (untouched when it already is), checks it with ffprobe,
-# and saves its subtitles as .srt. Returns @{ Path; Result; Poster; Subs }
-function Prepare-File($file, [string]$stage, [string]$baseName, [string]$phoneDir) {
+# and saves its subtitles as .srt. A video too long for the phone in one piece is split into
+# parts in $stage (Session 23). $chapters = chapter starts (seconds) to cut at; $null = the
+# file's own. Returns @{ Path; Result; Poster; Subs; Parts ($null, or the parts in order) }
+function Prepare-File($file, [string]$stage, [string]$baseName, [string]$phoneDir, $chapters = $null) {
     $r = Test-Media $file.FullName $script:Quality
     if ($r.CantFix) { throw $r.CantFix }
     $staged = Get-StagedFile $file $phoneDir $baseName $script:Quality
     if ($staged) {
         Write-Note "  Using the copy pre-converted in $StageRoot (no converting now)."
-        Confirm-WatchSafe $staged.Video $r
-        return @{ Path = $staged.Video; Result = $r; Poster = $staged.Poster; Subs = $staged.Subs }
+        if ($staged.Parts) {
+            Write-Note "  It is in $(@($staged.Parts).Count) parts already."
+            Confirm-Parts $staged.Parts $r
+            return @{ Path = $staged.Video; Result = $r; Poster = $staged.Poster; Subs = $staged.Subs; Parts = $staged.Parts }
+        }
+        $parts = Complete-WatchSafe $staged.Video $r $stage $baseName $chapters
+        return @{ Path = $staged.Video; Result = $r; Poster = $staged.Poster; Subs = $staged.Subs; Parts = $parts }
     }
     foreach ($p in $r.Problems) { Write-Warn2 "  Found: $p" }
     foreach ($n in $r.Notes) { Write-Note "  Note: $n" }
@@ -1599,8 +1655,32 @@ function Prepare-File($file, [string]$stage, [string]$baseName, [string]$phoneDi
         if ($r.EncodeVideo) { Write-Note ('  Re-encoding takes a while (roughly as long as the film on a fast PC).') }
         $out = Invoke-FixWithFallback $r $script:Quality $stage $baseName
     } else { Write-Note '  Already Watch-safe: sent untouched.' }
-    Confirm-WatchSafe $out $r
-    return @{ Path = $out; Result = $r; Poster = $poster; Subs = $subs }
+    $parts = Complete-WatchSafe $out $r $stage $baseName $chapters ($out -ne $file.FullName)
+    return @{ Path = $out; Result = $r; Poster = $poster; Subs = $subs; Parts = $parts }
+}
+
+# Size of the prepared video: the one file, or all its parts together.
+function Get-PrepBytes($prep) {
+    if ($prep.Parts) { $t = 0.0; foreach ($p in $prep.Parts) { $t += $p.Bytes }; return $t }
+    return [double](Get-Item -LiteralPath $prep.Path).Length
+}
+
+# Sends the prepared video as <base>.mp4, or each part as <base>.part01.mp4 ...
+# Returns @{ Name (the json "file": the first part when in parts); Bytes; Parts (json list or $null) }
+function Send-Video($prep, [string]$phoneDir, [string]$baseName) {
+    if (-not $prep.Parts) {
+        $v = Get-Item -LiteralPath $prep.Path
+        Write-Host "  Sending $baseName.mp4 ($(Format-Size $v.Length))..."
+        Send-File $v.FullName $phoneDir "$baseName.mp4"
+        return @{ Name = "$baseName.mp4"; Bytes = [double]$v.Length; Parts = $null }
+    }
+    $n = 0; $all = @($prep.Parts)
+    foreach ($p in $all) {
+        $n++
+        Write-Host ("  Sending part {0} of {1}: {2} ({3}, {4})..." -f $n, $all.Count, $p.Name, (Format-Duration $p.DurationSec), (Format-Size $p.Bytes))
+        Send-File $p.Path $phoneDir $p.Name
+    }
+    return @{ Name = $all[0].Name; Bytes = (Get-PrepBytes $prep); Parts = @(ConvertTo-PartsJson $all) }
 }
 
 # Says whether the real size is much bigger than expected, and whether it still fits.
@@ -1631,19 +1711,16 @@ function Send-Movie($item, [double]$usedNow) {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     [void](New-Item -ItemType Directory -Path $stage)
     $prep = Prepare-File $item.Files[0] $stage 'movie' $item.PhoneDir
-    $video = Get-Item -LiteralPath $prep.Path
-    $videoName = 'movie.mp4'
     $meta = Get-MovieMeta $item
     $pics = Get-Pictures $meta $prep.Poster $stage
     $subBytes = 0.0; foreach ($sf in $prep.Subs) { $subBytes += $sf.Length }
-    $total = [double]$video.Length + $pics.Bytes + $subBytes
+    $total = (Get-PrepBytes $prep) + $pics.Bytes + $subBytes
     Test-RealSize $total ($prep.Result.Estimate + $pics.Bytes + $subBytes) $usedNow
-    Write-Host "  Sending $videoName ($(Format-Size $video.Length))..."
     if ($pics.Poster) { Send-File $pics.Poster $item.PhoneDir 'poster.jpg' }
     if ($pics.Backdrop) { Send-File $pics.Backdrop $item.PhoneDir 'backdrop.jpg' }
     foreach ($sf in $prep.Subs) { Send-File $sf.FullName $item.PhoneDir $sf.Name }
-    Send-File $video.FullName $item.PhoneDir $videoName
-    $json = New-MovieJson $item $prep.Result $videoName ([bool]$pics.Poster) $video.Length $meta ([bool]$pics.Backdrop)
+    $sent = Send-Video $prep $item.PhoneDir 'movie'
+    $json = New-MovieJson $item $prep.Result $sent.Name ([bool]$pics.Poster) $sent.Bytes $meta ([bool]$pics.Backdrop) $sent.Parts
     Send-Text $json $item.PhoneDir 'movie.json'
     Remove-Item -LiteralPath $stage -Recurse -Force
     return $total
@@ -1661,9 +1738,7 @@ function Send-YouTubeVideo($item, [double]$usedNow, $channels) {
     $stage = Join-Path $WorkDir 'stage'
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     [void](New-Item -ItemType Directory -Path $stage)
-    $prep = Prepare-File $item.Files[0] $stage 'video' $item.PhoneDir
-    $video = Get-Item -LiteralPath $prep.Path
-    $videoName = 'video.mp4'
+    $prep = Prepare-File $item.Files[0] $stage 'video' $item.PhoneDir (Get-ItemChapters $item)
     $thumb = $null
     if ($info.Thumbnail) {
         $ext = [IO.Path]::GetExtension($info.Thumbnail).ToLowerInvariant()
@@ -1690,14 +1765,13 @@ function Send-YouTubeVideo($item, [double]$usedNow, $channels) {
     }
     $subBytes = 0.0; foreach ($sf in $subFiles) { $subBytes += $sf.Length }
     $picBytes = 0.0; if ($thumb) { $picBytes = (Get-Item -LiteralPath $thumb).Length }
-    $total = [double]$video.Length + $picBytes + $subBytes
+    $total = (Get-PrepBytes $prep) + $picBytes + $subBytes
     Test-RealSize $total ($prep.Result.Estimate + $picBytes + $subBytes) $usedNow
-    Write-Host "  Sending $videoName ($(Format-Size $video.Length))..."
     if ($thumb) { Send-File $thumb $item.PhoneDir 'thumb.jpg' }
     foreach ($sf in $subFiles) { Send-File $sf.FullName $item.PhoneDir $sf.Name }
-    Send-File $video.FullName $item.PhoneDir $videoName
+    $sent = Send-Video $prep $item.PhoneDir 'video'
     $final = Update-ChaptersForDuration $info $prep.Result.Duration
-    $json = New-YouTubeVideoJson $final $prep.Result $videoName $thumbName $video.Length $subLangs
+    $json = New-YouTubeVideoJson $final $prep.Result $sent.Name $thumbName $sent.Bytes $subLangs $sent.Parts
     Send-Text $json $item.PhoneDir 'video.json'
     Remove-Item -LiteralPath $stage -Recurse -Force
     return $total
@@ -1727,11 +1801,9 @@ function Send-Season($item, [double]$usedNow, $shows) {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
         [void](New-Item -ItemType Directory -Path $stage)
         $prep = Prepare-File $ep.File $stage $code $item.PhoneDir
-        $video = Get-Item -LiteralPath $prep.Path
-        $videoName = "$code.mp4"
-        Test-RealSize ([double]$video.Length) $prep.Result.Estimate ($usedNow + $total)
+        Test-RealSize (Get-PrepBytes $prep) $prep.Result.Estimate ($usedNow + $total)
         foreach ($sf in $prep.Subs) { Send-File $sf.FullName $item.PhoneDir $sf.Name; $total += $sf.Length }
-        Send-File $video.FullName $item.PhoneDir $videoName
+        $sent = Send-Video $prep $item.PhoneDir $code
         $tmdbEp = $tmdbEps[$ep.Episode]
         $still = $null
         $stillLocal = Join-Path $stage "$code.jpg"
@@ -1740,8 +1812,8 @@ function Send-Season($item, [double]$usedNow, $shows) {
             $still = "$code.jpg"
             $total += (Get-Item -LiteralPath $stillLocal).Length
         }
-        Send-Text (New-EpisodeJson $item $ep $prep.Result $videoName $tmdbEp $still) $item.PhoneDir "$code.json"
-        $total += $video.Length
+        Send-Text (New-EpisodeJson $item $ep $prep.Result $sent.Name $tmdbEp $still $sent.Parts) $item.PhoneDir "$code.json"
+        $total += $sent.Bytes
         Remove-Item -LiteralPath $stage -Recurse -Force
     }
     return $total
@@ -1946,6 +2018,149 @@ function Get-EncodeSpeedOrMeasure([string]$sample) {
 #endregion
 
 #---------------------------------------------------------------------------
+# region  PARTS  (Session 23: a video too long for the phone's player in one piece)
+#   The finished Watch-safe file is cut into parts of about 2 hours WITHOUT re-encoding
+#   (ffmpeg stream copy). Every cut is on a keyframe (the last one at or before the cut
+#   point, so nothing is lost), at a chapter start when one is near, and every part gets
+#   its own index at the front. Names: video.part01.mp4, movie.part02.mp4, S01E01.part03.mp4.
+#   The json's "file" is the first part, "parts" lists them all, "bytes" is the total.
+#   A part: @{ Name; Path; StartSec; DurationSec; Bytes }.
+#---------------------------------------------------------------------------
+$Inv = [Globalization.CultureInfo]::InvariantCulture
+
+# The chapter start times (seconds) stored inside a video file; empty when it has none.
+function Get-FileChapterStarts([string]$path) {
+    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $out = & $script:Ffprobe -v error -show_chapters -print_format json -i $path 2>$null } finally { $ErrorActionPreference = $old }
+    if (-not $out) { return @() }
+    try { $j = ($out -join "`n") | ConvertFrom-Json } catch { return @() }
+    return @(@(Get-P $j 'chapters') | Where-Object { $_ } | ForEach-Object { [double]::Parse([string]$_.start_time, $Inv) })
+}
+
+# The time of the last picture keyframe at or before $sec (a part must start on one).
+# $sec itself when none is found close by (ffmpeg then cuts at the next keyframe).
+function Get-KeyframeAtOrBefore([string]$path, [double]$sec) {
+    foreach ($back in @(30, 300)) {
+        $from = [math]::Max(0, $sec - $back)
+        $range = $from.ToString('0.000', $Inv) + '%' + ($sec + 0.5).ToString('0.000', $Inv)
+        $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try { $out = @(& $script:Ffprobe -v error -read_intervals $range -select_streams v:0 -show_entries packet=pts_time,flags -of csv=p=0 $path 2>$null) }
+        finally { $ErrorActionPreference = $old }
+        $best = $null
+        foreach ($line in $out) {
+            $f = "$line".Split(',')
+            if ($f.Count -lt 2 -or $f[1] -notlike 'K*') { continue }
+            $t = 0.0
+            if (-not [double]::TryParse($f[0], [Globalization.NumberStyles]::Float, $Inv, [ref]$t)) { continue }
+            if ($t -le $sec + 0.0005 -and ($null -eq $best -or $t -gt $best)) { $best = $t }
+        }
+        if ($null -ne $best -and $best -gt 0) { return $best }
+    }
+    return $sec
+}
+
+# What the phone's json says about each part: file, startSec, durationSec, bytes.
+function ConvertTo-PartsJson($parts) {
+    foreach ($p in @($parts)) {
+        [ordered]@{ file = $p.Name; startSec = [math]::Round([double]$p.StartSec, 3)
+            durationSec = [math]::Round([double]$p.DurationSec, 3); bytes = [long]$p.Bytes }
+    }
+}
+
+# The parts written in a .stage.json, as part objects with their full path in $dir.
+function ConvertFrom-PartsJson($list, [string]$dir) {
+    foreach ($x in @($list)) {
+        if (-not $x) { continue }
+        [pscustomobject]@{ Name = [string]$x.file; Path = (Join-Path $dir ([string]$x.file))
+            StartSec = [double]$x.startSec; DurationSec = [double]$x.durationSec; Bytes = [double]$x.bytes }
+    }
+}
+
+# Cuts a Watch-safe MP4 into parts in $outDir (stream copy, keyframe cuts, chapter starts when
+# near, each part's index at the front). $chapters = chapter starts in seconds. Returns the parts.
+function Split-Video([string]$path, [string]$outDir, [string]$baseName, $chapters, [double]$duration, [double]$indexBytes) {
+    $count = Get-PartCount $duration $indexBytes
+    $targets = Get-SplitTargets $duration $count $chapters   # (keeps its array as is)
+    $cuts = @(); $last = 0.0
+    foreach ($t in $targets) {
+        $k = Get-KeyframeAtOrBefore $path $t.Sec
+        if ($k -gt $last + 1) { $cuts += $k; $last = $k }
+    }
+    $nChapter = @($targets | Where-Object { $_.Chapter }).Count
+    $how = 'evenly'; if ($nChapter -gt 0) { $how = "$nChapter of the cuts at chapter starts" }
+    Write-Host ("  Splitting into {0} parts of about {1} ({2}; no re-encoding)..." -f ($cuts.Count + 1), (Format-Hours ($duration / ($cuts.Count + 1))), $how)
+    if (-not (Test-Path -LiteralPath $outDir)) { [void](New-Item -ItemType Directory -Path $outDir -Force) }
+    Assert-SafeTarget $outDir
+    foreach ($old in @(Get-ChildItem -LiteralPath $outDir -File -Filter "$baseName.part*.mp4" -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $old.FullName -Force }
+    # A cut a millisecond before the keyframe makes ffmpeg's segmenter cut exactly on it
+    $times = @($cuts | ForEach-Object { ([math]::Max(0, $_ - 0.001)).ToString('0.000', $Inv) }) -join ','
+    $pattern = Join-Path $outDir "$baseName.part%02d.mp4"
+    $a = @('-hide_banner', '-loglevel', 'error', '-y', '-i', $path, '-map', '0:v:0', '-map', '0:a?', '-c', 'copy',
+        '-dn', '-sn', '-map_chapters', '-1', '-f', 'segment', '-segment_times', $times, '-segment_start_number', '1',
+        '-reset_timestamps', '1', '-segment_format', 'mp4', '-segment_format_options', 'movflags=+faststart', $pattern)
+    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $err = @(& $script:Ffmpeg @a 2>&1 | ForEach-Object { "$_" }) } finally { $ErrorActionPreference = $old }
+    if ($LASTEXITCODE -ne 0) { throw ("splitting into parts failed: " + (($err | Select-Object -Last 3) -join ' ')) }
+    $files = @(Get-ChildItem -LiteralPath $outDir -File | Where-Object { $_.Name -match ('^' + [regex]::Escape($baseName) + '\.part\d+\.mp4$') } | Sort-Object Name)
+    $starts = @(0.0) + $cuts
+    $parts = @(); $sum = 0.0
+    for ($i = 0; $i -lt $files.Count; $i++) {
+        $d = 0.0; $p = Get-Probe $files[$i].FullName
+        if ($p) { $d = [double](Get-Prop $p.format 'duration') }
+        $start = $sum; if ($files.Count -eq $starts.Count) { $start = $starts[$i] }
+        $parts += [pscustomobject]@{ Name = $files[$i].Name; Path = $files[$i].FullName; StartSec = $start; DurationSec = $d; Bytes = [double]$files[$i].Length }
+        $sum += $d
+    }
+    return $parts
+}
+
+# The last check of a video in parts: each part Watch-safe, within the limits, with its own index;
+# together within 1 s of the original's length. Throws "NOT SENT - <reason>." when not.
+function Confirm-Parts($parts, $r) {
+    $facts = @(foreach ($p in @($parts)) {
+        if (-not (Test-Path -LiteralPath $p.Path)) { throw "NOT SENT - $($p.Name) is missing." }
+        [pscustomobject]@{ Name = $p.Name; Probe = (Get-Probe $p.Path); Boxes = (Get-Mp4BoxOrder $p.Path); IndexBytes = (Get-Mp4IndexBytes $p.Path) }
+    })
+    $orig = $r.Duration
+    $why = Get-PartsRefusal $facts $orig
+    if ($why -and $why -like 'the * parts together*') {
+        # Subtitle tracks can run past the picture in the original; measure it without them
+        $playLen = Get-PlayLength $r.Path $orig
+        if ($playLen -ne $orig) { $why = Get-PartsRefusal $facts $playLen }
+    }
+    if ($why) { throw "NOT SENT - $why." }
+    $st = Split-Streams $facts[0].Probe
+    $v = $st.Videos[0]
+    $r.VideoCodec = Get-Prop $v 'codec_name'; $r.Width = Get-Prop $v 'width'; $r.Height = Get-Prop $v 'height'
+    $r.AudioCodec = $null; if ($st.Audio.Count -gt 0) { $r.AudioCodec = Get-Prop $st.Audio[0] 'codec_name' }
+    $total = 0.0; foreach ($f in $facts) { $total += [double](Get-Prop $f.Probe.format 'duration') }
+    $r.Duration = $total
+    $big = 0.0; foreach ($f in $facts) { if ($f.IndexBytes -gt $big) { $big = $f.IndexBytes } }
+    Write-Good ("  Checked: {0} parts, each Watch-safe with its own index (biggest {1}); together the same length as the original." -f $facts.Count, (Format-IndexSize $big))
+}
+
+# After a file is made Watch-safe: checks it; when it is too long for the phone in one piece,
+# splits it into parts in $outDir and checks those instead. Returns $null (one file) or the parts.
+# $chapters: chapter starts to cut at ($null or none = the chapters inside the original file).
+# $removeWhole: delete the whole file after splitting (only for a file in our own work folder).
+function Complete-WatchSafe([string]$path, $r, [string]$outDir, [string]$baseName, $chapters = $null, [bool]$removeWhole = $false) {
+    $p = Get-Probe $path
+    $dur = 0.0; if ($p) { $dur = [double](Get-Prop $p.format 'duration') }
+    $ix = Get-Mp4IndexBytes $path
+    if (-not (Test-NeedsSplit $dur $ix)) { Confirm-WatchSafe $path $r; return $null }
+    $orig = [pscustomobject]@{ Path = $r.Path; Duration = $r.Duration }
+    Confirm-WatchSafe $path $r -NoLimits
+    Write-Warn2 "  It is $(Get-LengthProblem $dur $ix)."
+    if ($null -eq $chapters -or @($chapters).Count -eq 0) { $chapters = @(Get-FileChapterStarts $orig.Path) }
+    $parts = @(Split-Video $path $outDir $baseName $chapters $dur $ix)
+    $r.Duration = $orig.Duration; $r.Path = $orig.Path
+    Confirm-Parts $parts $r
+    if ($removeWhole -and (Test-Path -LiteralPath $path)) { Remove-Item -LiteralPath $path -Force }
+    return $parts
+}
+#endregion
+
+#---------------------------------------------------------------------------
 # region  STAGING  (pre-converted copies on this PC, e.g. D:\Watch-Staging)
 #   <StageRoot>\Movies\<Collection>\<Title (Year)>\movie.mp4 (+ .srt, poster)
 #   <StageRoot>\TV\<Show>\Season 01\S01E01.mp4
@@ -1957,7 +2172,9 @@ function Get-EncodeSpeedOrMeasure([string]$sample) {
 #---------------------------------------------------------------------------
 function Get-StageDir([string]$phoneDir) { return (Join-Path $StageRoot ($phoneDir -replace '/', '\')) }
 
-# The staged copy of one source file, if it is current. @{ Video; Subs; Poster; Bytes } or $null.
+# The staged copy of one source file, if it is current. @{ Video; Subs; Poster; Bytes; Parts } or $null.
+# A copy in parts (Session 23) has "parts" in its .stage.json; Video is then the first part,
+# and every part must still be there.
 function Get-StagedFile($file, [string]$phoneDir, [string]$baseName, [string]$quality) {
     if (-not $phoneDir -or -not (Test-Path -LiteralPath $StageRoot)) { return $null }
     $dir = Get-StageDir $phoneDir
@@ -1967,6 +2184,13 @@ function Get-StagedFile($file, [string]$phoneDir, [string]$baseName, [string]$qu
     $fi = New-Object IO.FileInfo ([string]$file.FullName)
     $video = Join-Path $dir ([string]$m.video)
     $vb = $null; if (Test-Path -LiteralPath $video) { $vb = (Get-Item -LiteralPath $video).Length }
+    $parts = $null
+    $listed = @(@(Get-P $m 'parts') | Where-Object { $_ })
+    if ($listed.Count -gt 0) {
+        $parts = @(ConvertFrom-PartsJson $listed $dir)
+        $vb = 0.0
+        foreach ($p in $parts) { if (Test-Path -LiteralPath $p.Path) { $vb += (Get-Item -LiteralPath $p.Path).Length } else { $vb = $null; break } }
+    }
     if (-not (Test-StagedCurrent $m $fi.Length $fi.LastWriteTimeUtc.Ticks $quality $vb)) { return $null }
     $subs = @(); $bytes = [double]$vb
     foreach ($n in @($m.subs)) {
@@ -1977,7 +2201,7 @@ function Get-StagedFile($file, [string]$phoneDir, [string]$baseName, [string]$qu
     $poster = $null
     if ($m.poster) { $p = Join-Path $dir $m.poster; if (Test-Path -LiteralPath $p) { $poster = $p } }
     $shrunk = ([string](Get-P $m 'madeBy') -eq 'shrink')
-    return @{ Video = $video; Subs = $subs; Poster = $poster; Bytes = $bytes; Shrunk = $shrunk; Choice = [string](Get-P $m 'shrinkChoice'); Manifest = $m }
+    return @{ Video = $video; Subs = $subs; Poster = $poster; Bytes = $bytes; Shrunk = $shrunk; Choice = [string](Get-P $m 'shrinkChoice'); Manifest = $m; Parts = $parts }
 }
 
 # The copy Watch-Shrink-Video made of one source file, if it is current (any quality). Else $null.
@@ -2017,7 +2241,8 @@ function Set-ShrunkSizes($items) {
 }
 
 # Converts one source file into the staging folder. Returns @{ What (staged / already / untouched); Bytes }.
-function Invoke-StageFile($file, [string]$phoneDir, [string]$baseName, [string]$quality) {
+# A video too long for the phone in one piece is staged in parts. $chapters: as Prepare-File.
+function Invoke-StageFile($file, [string]$phoneDir, [string]$baseName, [string]$quality, $chapters = $null) {
     $have = Get-StagedFile $file $phoneDir $baseName $quality
     if ($have) { return @{ What = 'already'; Bytes = $have.Bytes } }
     $r = Test-Media $file.FullName $quality
@@ -2038,8 +2263,8 @@ function Invoke-StageFile($file, [string]$phoneDir, [string]$baseName, [string]$
     $subs = @(); if ($r.Subs.Count -gt 0) { $subs = @(Save-Subtitles $r $work $baseName) }
     $srcW = [int]$r.Width; $srcH = [int]$r.Height
     $out = Invoke-FixWithFallback $r $quality $work $baseName
-    Confirm-WatchSafe $out $r
-    $vb = Complete-StageFile $file $dir $work $baseName $quality $subs $poster @{}
+    $parts = Complete-WatchSafe $out $r $work $baseName $chapters $true
+    $vb = Complete-StageFile $file $dir $work $baseName $quality $subs $poster @{} $parts
     if ($r.EncodeVideo -and -not $r.Shrink) { Update-EncodeSpeed $watch.Elapsed.TotalSeconds $r.Duration $srcW $srcH $script:LastPreset }
     $bytes = [double]$vb; foreach ($s in $subs) { $bytes += $s.Length }
     return @{ What = 'staged'; Bytes = $bytes }
@@ -2048,17 +2273,31 @@ function Invoke-StageFile($file, [string]$phoneDir, [string]$baseName, [string]$
 # Last step of staging one file: moves everything from the <name>.part work folder into the
 # title's folder, then writes <name>.stage.json (last, so a stopped run never counts).
 # $extra = more fields for the .stage.json (Watch-Shrink-Video: madeBy, shrinkChoice...).
-# Returns the staged video's size.
-function Complete-StageFile($file, [string]$dir, [string]$work, [string]$baseName, [string]$quality, $subs, $poster, $extra) {
-    foreach ($f in @(Get-ChildItem -LiteralPath $work -File)) {
-        Move-Item -LiteralPath $f.FullName -Destination (Join-Path $dir $f.Name) -Force
+# $parts = the parts (Complete-WatchSafe) when the video was split; the older single file or
+# older parts are removed. Returns the staged video's size (all parts together).
+function Complete-StageFile($file, [string]$dir, [string]$work, [string]$baseName, [string]$quality, $subs, $poster, $extra, $parts = $null) {
+    if (Test-Path -LiteralPath $work) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $work -File)) {
+            Move-Item -LiteralPath $f.FullName -Destination (Join-Path $dir $f.Name) -Force
+        }
+        Remove-Item -LiteralPath $work -Recurse -Force
     }
-    Remove-Item -LiteralPath $work -Recurse -Force
-    $vb = (Get-Item -LiteralPath (Join-Path $dir "$baseName.mp4")).Length
+    $keep = @{}
+    if ($parts) { foreach ($p in $parts) { $keep[$p.Name] = $true } } else { $keep["$baseName.mp4"] = $true }
+    foreach ($old in @(Get-ChildItem -LiteralPath $dir -File | Where-Object { ($_.Name -eq "$baseName.mp4" -or $_.Name -match ('^' + [regex]::Escape($baseName) + '\.part\d+\.mp4$')) -and -not $keep.ContainsKey($_.Name) })) {
+        Remove-Item -LiteralPath $old.FullName -Force
+    }
+    $videoName = "$baseName.mp4"; $partsJson = $null
+    if ($parts) {
+        $vb = 0.0; foreach ($p in $parts) { $vb += (Get-Item -LiteralPath (Join-Path $dir $p.Name)).Length }
+        $videoName = @($parts)[0].Name
+        $partsJson = @(ConvertTo-PartsJson $parts)
+    } else { $vb = (Get-Item -LiteralPath (Join-Path $dir $videoName)).Length }
     $m = [ordered]@{ schema = 1; source = $file.FullName; sourceBytes = [long]$file.Length
-        sourceTicks = [long]$file.LastWriteTimeUtc.Ticks; quality = $quality; video = "$baseName.mp4"
+        sourceTicks = [long]$file.LastWriteTimeUtc.Ticks; quality = $quality; video = $videoName
         videoBytes = [long]$vb; subs = @($subs | ForEach-Object { $_.Name }); poster = $poster
         stagedAt = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ss') }
+    if ($partsJson) { $m['parts'] = $partsJson }
     if ($extra) { foreach ($k in @($extra.Keys)) { $m[$k] = $extra[$k] } }
     $mf = Join-Path $dir "$baseName.stage.json"
     Write-Utf8 "$mf.tmp" ($m | ConvertTo-Json)

@@ -17,8 +17,14 @@
 #  at any quality, as long as the original's size and time are unchanged.
 #
 #  Nothing in the source folders is ever changed, and nothing is deleted:
-#  only this tool's own half-made <name>.part work folder when a video fails.
+#  only this tool's own half-made <name>.part work folder when a video fails,
+#  and an older copy in the staging folder once its replacement is finished.
 #  The rules (sizes, frame rate) are in ShrinkRules.ps1.
+#
+#  Long videos (Session 23): a copy longer than 5 hours, or with an MP4 index
+#  over 20 MB, is split into parts of about 2 hours (video.part01.mp4 ...)
+#  without re-encoding (WatchSafe.ps1 has the limits). A copy shrunk before
+#  this, picked again with the same size, is only split (no re-shrinking).
 #===========================================================================
 param(
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Files
@@ -269,14 +275,53 @@ function Invoke-ShrinkFile($row, $plan, [string]$choiceText) {
             }
         }
         $out = Invoke-FixWithFallback $r 'Shrink' $work $base
-        Confirm-WatchSafe $out $r
-        $vb = Complete-StageFile $file $dir $work $base 'Shrink' $subs $poster $extra
+        # Too long for the phone in one piece: split into parts of about 2 hours (Session 23)
+        $parts = Complete-WatchSafe $out $r $work $base (Get-RowChapters $row) $true
+        $vb = Complete-StageFile $file $dir $work $base 'Shrink' $subs $poster $extra $parts
     } catch {
         if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
         throw
     }
     $bytes = $vb; foreach ($s in $subs) { $bytes += $s.Length }
     return $bytes
+}
+
+# Chapter starts (seconds) to cut at: a YouTube video's chapters; $null = the file's own.
+function Get-RowChapters($row) { return (Get-ItemChapters $row.Item) }
+
+# How many parts a shrunk copy in one file needs (0 = it is fine in one piece).
+function Get-CopySplitParts($have) {
+    if (-not $have -or $have.Parts) { return 0 }
+    $p = Get-Probe $have.Video
+    $dur = 0.0; if ($p) { $dur = [double](Get-Prop $p.format 'duration') }
+    $ix = Get-Mp4IndexBytes $have.Video
+    if (-not (Test-NeedsSplit $dur $ix)) { return 0 }
+    return (Get-PartCount $dur $ix)
+}
+
+# A shrunk copy made before long videos were split (Session 23): cut it into parts in the
+# staging folder now (stream copy, no re-encoding; a few minutes for a big one).
+# Returns the size of the parts together.
+function Split-ShrunkCopy($row, $have) {
+    $dir = Get-StageDir $row.PhoneDir
+    Assert-SafeTarget $dir
+    $work = Join-Path $dir "$($row.Base).part"
+    if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+    [void](New-Item -ItemType Directory -Path $work -Force)
+    try {
+        $r = Test-Media $row.File.FullName 'Original'       # the original's length, for the check
+        $parts = Complete-WatchSafe $have.Video $r $work $row.Base (Get-RowChapters $row) $false
+        $m = $have.Manifest
+        $base = @('schema', 'source', 'sourceBytes', 'sourceTicks', 'quality', 'video', 'videoBytes', 'subs', 'poster', 'stagedAt', 'parts')
+        $extra = [ordered]@{}
+        foreach ($pr in $m.PSObject.Properties) { if ($base -notcontains $pr.Name) { $extra[$pr.Name] = $pr.Value } }
+        $poster = $null; if (Get-P $m 'poster') { $poster = [string]$m.poster }
+        $vb = Complete-StageFile $row.File $dir $work $row.Base ([string]$m.quality) @($have.Subs) $poster $extra $parts
+    } catch {
+        if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+        throw
+    }
+    return $vb
 }
 
 # An error in plain words.
@@ -340,13 +385,21 @@ function Main {
         if (-not $plan.Ok) { Write-Warn2 "  Left alone: $($row.Title) - $($plan.Why)."; continue }
         $have = Get-ShrunkCopy $row.File $row.PhoneDir $row.Base
         if ($have -and $have.Choice -eq $choiceText -and [double](Get-P $have.Manifest 'frameRate') -eq [math]::Round($plan.Fps.OutFps, 3)) {
-            Write-Good ("  Already shrunk this way: {0} ({1}). Nothing to do." -f $row.Title, (Format-Size $have.Bytes))
+            $nParts = Get-CopySplitParts $have
+            if ($nParts -eq 0) {
+                Write-Good ("  Already shrunk this way: {0} ({1}). Nothing to do." -f $row.Title, (Format-Size $have.Bytes))
+                continue
+            }
+            # Shrunk before long videos were split: only the split is left to do
+            $todo += [pscustomobject]@{ Row = $row; Plan = $plan; Work = 0.0; SplitOnly = $have }
+            $need += $have.Bytes
+            Write-Host ('  {0,9} -> {0,9}   {1}   [already shrunk; split into about {2} parts for the phone, no re-encoding]' -f (Format-Size $have.Bytes), $row.Title, $nParts)
             continue
         }
         $fit = Get-FitSize $row.Width $row.Height ([int]($plan.Height * 16 / 9)) $plan.Height
         $w = Get-WorkSeconds 'video' $row.Duration $row.Bytes $fit[0] $fit[1] $speed
         if ($plan.Fps.OutFps -gt $ShrinkMaxFps) { $w = $w * 2 }
-        $todo += [pscustomobject]@{ Row = $row; Plan = $plan; Work = $w }
+        $todo += [pscustomobject]@{ Row = $row; Plan = $plan; Work = $w; SplitOnly = $null }
         $need += $plan.Estimate; $before += $row.Bytes; $secs += $w
         $how = "{0}p, {1:N0} kbit/s" -f $fit[1], ($plan.VideoK + $plan.AudioKTotal)
         if ($plan.Fps.Filter) { $how += ', 60 -> 30 fps' }
@@ -367,6 +420,7 @@ function Main {
     }
     if (-not (Test-Path -LiteralPath $StageRoot)) { Write-Note "  The folder $StageRoot will be made." }
     Write-Note '  Windows will not go to sleep while this runs (no power setting is changed).'
+    Write-Note ("  A video longer than {0} (or with an index over {1}) is split into parts of about {2} for the phone." -f (Format-Hours $SafeMaxLengthSec), (Format-IndexSize $SafeMaxIndexBytes), (Format-Hours $PartTargetSec))
     if (-not (Read-YesNo "  Shrink $($todo.Count) video(s) now?")) { Write-Host '  Nothing was changed.'; return }
 
     # 4. Shrink, one at a time
@@ -380,10 +434,13 @@ function Main {
             Write-Step ("{0} of {1}: {2}  ({3})" -f ($i + 1), $todo.Count, $t.Row.Title, (Format-Size $t.Row.Bytes))
             $watch = [Diagnostics.Stopwatch]::StartNew()
             try {
-                $after = Invoke-ShrinkFile $t.Row $t.Plan $choiceText
+                if ($t.SplitOnly) { $after = Split-ShrunkCopy $t.Row $t.SplitOnly }
+                else { $after = Invoke-ShrinkFile $t.Row $t.Plan $choiceText }
                 $took = $watch.Elapsed.TotalSeconds
-                $results += [pscustomobject]@{ Title = $t.Row.Title; Before = $t.Row.Bytes; After = $after; Seconds = $took }
-                Write-Good ("  Done: {0} -> {1}, {2}% saved, took {3}." -f (Format-Size $t.Row.Bytes), (Format-Size $after), (Get-PercentSaved $t.Row.Bytes $after), (Format-Duration $took))
+                $was = $t.Row.Bytes; if ($t.SplitOnly) { $was = $t.SplitOnly.Bytes }
+                $results += [pscustomobject]@{ Title = $t.Row.Title; Before = $was; After = $after; Seconds = $took }
+                if ($t.SplitOnly) { Write-Good ("  Done: split into parts ({0}), took {1}." -f (Format-Size $after), (Format-Duration $took)) }
+                else { Write-Good ("  Done: {0} -> {1}, {2}% saved, took {3}." -f (Format-Size $t.Row.Bytes), (Format-Size $after), (Get-PercentSaved $t.Row.Bytes $after), (Format-Duration $took)) }
             } catch {
                 $failed++
                 Write-Bad "  Could not shrink this one: $(Get-PlainError $_.Exception.Message)"

@@ -1066,3 +1066,94 @@ in normal use (HOW TO USE.txt tells Jordan what to watch for).
   LibraryTools rules 102); LibraryTools full mode (option 6 end to end) 172 passed.
   `.\gradlew.bat :tool:testDebugUnitTest :tool:assembleDebug` PASSED (134 tests, 0 failures;
   `logs\session22-build.log`). No phone-app code changed.
+
+## Session 23 — Long videos in parts, player error reasons, YouTube in every PC tool (2026-12-01)
+
+Two problems from Jordan. Phone not touched (he asked: no phone steps until he says the code is finished).
+
+**Problem 1: tools that could not see YouTube.**
+- `Get-LibraryAndYouTube` (WatchCommon): `Get-Library` + `Get-YouTubeItems` (the same scan as Sync option 7),
+  YouTube rows get library "YouTube", tag `[YouTube]`, heading `YouTube > <Channel>`, search words
+  "youtube <channel>". `$askLookup = $false` turns off the look-up question (reports).
+- **Changed:** `Watch-Why-Wont-It-Play` (lists YouTube; checks the copy in D:\Watch-Staging when there is one
+  - shrunk copy first, else a pre-converted one - and says so; `Set-ShrunkSizes` marks "(shrunk copy)" rows;
+  YouTube fix-and-resend asks no quality), `Watch-Library-Report` (YouTube rows, group = channel, Note column
+  "sent in N parts: ..." and "shrunk copy in ..."), `Watch-Smoke-Test` (YouTube files in the pool, new kinds
+  "YouTube video" and "Video in parts"), Sync option 6 Pre-convert (YouTube in the list, "YouTube only" in the
+  library question, YouTube chapters passed for splitting).
+- **Checked, no change needed:** Watch-Shrink-Video (had YouTube since Session 22), Sync option 1 (movies/TV by
+  design; option 7 is YouTube), Remove / Remove watched (list what is on the phone, YouTube included),
+  Watch-YouTube-Check (YouTube only), Watch-Collection-Order-Check (Marvel orders; YouTube has none),
+  Watch-Encoder-Test (one synthetic file).
+- Tests that run these tools now point WATCH_YOUTUBE / WATCH_YT_SAVED / WATCH_YT_LOOKUP away from the real
+  D:\Youtube and Downloads (LibraryTools full, Encoder, RemoveWatched, CollectionOrder).
+
+**Problem 2: "Can't play this file." for the 16-hour Kingdom Hearts video.**
+- *What the player got:* the SDK kept only the error code name (`LightVideoError(code, message)`), and
+  `PlayerScreen` showed the fixed text and dropped even that, so the real error was never seen. Measured on
+  the PC (read only): 854x480 H.264 + AAC, 57,509 s, 1,725,282 picture + 2,476,727 sound samples, index (moov)
+  at the front, 75.6 MB. Videos that play: "A bit of Everything" 4.8 h with a 16.5 MB index, DESTINY 3.2 h /
+  5.7 MB, Iron Man 3.4 MB. Media3's MP4 reader loads the whole index and builds its sample tables in memory
+  (~75 MB + ~100 MB of tables), so an OutOfMemoryError while opening is the likely cause. NOT confirmed on the
+  phone yet: the new log will show it.
+- **SDK commit** ("SDK: ..."): `LightVideoError.detail` = "error: <code name> (<code>)", every cause
+  ("cause: <class>: <message>"), and where the deepest one was thrown. `setSource` sets the new file's position
+  at once (no stale position after a switch). `LightAudioPlayer.onMediaItemTransition` now also updates the
+  new item's length and position before its index. 2 new SDK tests.
+- **App:** under "Can't play this file." a short reason (`logic/PlayErrors.kt`: Out of memory, Bad index,
+  File missing, Cut off, No permission to read it, Not a video Watch knows, The phone can't decode the
+  picture/sound, Sound output failed, Unknown error (...)) and a one-line hint. Each failure is appended to
+  `/sdcard/Watch/.logs/player-errors.txt` (`storage/PlayerErrorLog.kt`; title, file and size, Watch's memory
+  limit and use, the whole error; kept under 200 KB, oldest entries go). Each entry starts
+  "<date> <time>  <id>  <reason>". Watch-Why-Wont-It-Play shows the last entry for the picked title and copies
+  the whole log to `logs\phone-player-errors-<time>.txt`.
+- **Limits** (`WatchSafe.ps1`): longer than 5 h or MP4 index over 20 MB (decimal MB, as Jordan's tools show it)
+  = "too big for the phone's player in one piece". In the final send check (`Get-SendRefusal`, new
+  `$indexBytes`), in Test-Media (note + action), the Library Report and Why. `Get-Mp4Boxes` / `Get-Mp4IndexBytes`.
+  On the real file: "16.0 hours long (the limit is 5.0 hours) and its index is 75.6 MB (the limit is 20 MB)".
+- **Splitting** (WatchCommon region PARTS): parts of about 2 h (`Get-PartCount`: also enough parts for each
+  index to be at most 10 MB), each cut moved to the nearest chapter start within 15 min (YouTube chapters, else
+  the file's own), then to the last keyframe at or before it (ffprobe packet flags), then ffmpeg's segment
+  muxer with `-c copy` and `movflags=+faststart` (no re-encoding, every part has its own index first).
+  `Confirm-Parts`: every part Watch-safe and within the limits, together within 1 s of the ORIGINAL's length.
+  Names `<base>.part01.mp4` ...; json `file` = part 1, `parts` = [{file, startSec, durationSec, bytes}],
+  `bytes` = total. `Complete-WatchSafe` decides after converting (Prepare-File, option 6 staging, Shrink).
+  A staged one-file copy that is too long is split at send time into %TEMP%. Staging: `.stage.json` gets
+  `parts`; `Get-StagedFile` returns them; `Complete-StageFile` removes the older single file or older parts.
+- Watch-Shrink-Video: splits new copies; a copy shrunk before this, picked again with the same size, is only
+  split ("already shrunk; split into about N parts ..., no re-encoding").
+- Tried on the real staged file (copy to scratch, original unchanged): 8 parts, 2 of 7 cuts at chapter starts,
+  indexes 7.1 - 8.4 MB, lengths add up, 206 s.
+- Other PC fixes on the way: `Get-PhoneEpisodes` reads `S01E01.part02.mp4` as S01E01 (Remove watched);
+  Why understands parts on the phone (every part present at its sent size) and says when a one-piece copy on
+  the phone is too long ("That is why the phone says "Can't play this file""). The convert step's own
+  Watch-safe check skips the length limit (splitting comes after it).
+- **App, parts as one video** (`logic/Parts.kt`, `PlayerScreen`, `AudioOnlyMode`): `VideoPart` in Movie /
+  Episode / YouTubeVideo json; the scanner skips `.part02` and later for episodes (part 1's json is
+  `S01E01.json`); `LibraryIndex.VERSION` 4 (one rescan). Player: one library entry; seek bar, remaining time,
+  chapter ticks and jumps on the whole video; "Part 2 of 8" under the seek bar; at the end of a part the next
+  one opens and plays (only the last part ends the title: watched mark, Next up); the saved place is on the
+  whole video's time, plus `part` (1-based) in positions.json, so reopening finds the part and the second;
+  .srt captions are timed on the whole video. Audio only plays all parts as one queue (goes on into the next
+  part with the screen off); a seek into another part restarts the sound there (screen on).
+  No feature switch: parts only exist when the PC sends them, and without this the phone can't play them at all.
+- **Smoke Test:** "Video in parts" = a 60 s clip sent as 3 parts of 20 s, with checklist lines for Phone Day.
+
+**Tests:** new `scripts\tests\Test-LongVideos.ps1` (83 checks: limits, part count, cuts, send/parts
+checks, the real file when present; end to end: shrink, send, Why by "kingdom" with the shrunk copy and phone
+log, shrink-again only splits, Sync 7 sends staged parts, Sync 1 movie + episode in parts, Remove-watched
+codes, Library Report, option 6, Smoke Test), added to `Watch-Run-Tests.cmd`. `Test-LibraryTools` smoke
+picks updated (9 kinds). App: `PartsTest` (10), `PartsScanTest` (3), `PlayErrorsTest` (10); SDK
+`LightVideoPlayerTest` +2.
+PC results: YouTube 92, YouTubeSync 25, YouTubeSaved 34, CollectionOrder 53, RemoveWatched 23, WatchSafe 53, Encoder 15, LibraryTags 59, ShrinkVideo 88, LongVideos 83, LibraryTools rules 104, LibraryTools full 174 - all passed.
+`.\gradlew.bat :tool:testDebugUnitTest :tool:assembleDebug` **PASSED** (157 tests, 0 failures; SDK client 68;
+`logs\session23-build.log`). Lint: 0 errors, the same 5 old warnings.
+Note: run from a PowerShell 7 / Git Bash shell, the Windows PowerShell tests can't find `Get-FileHash`
+(Session 20 note); with a clean module path, as when double-clicking Watch-Run-Tests.cmd, they pass.
+
+**Phone Day to-do (when Jordan says the code is finished):** install the new APK BEFORE sending anything in
+parts (the old app would play only part 1, and list episode parts as extra episodes); send the Kingdom Hearts
+video again (Sync 7); check: one entry, "Part 1 of 8", the move to part 2 (how long the pause is), seek across
+parts, resume in a later part, chapters, Audio only across a part with the screen off, and that a broken file
+shows a reason and writes `.logs/player-errors.txt` (Why-Wont-It-Play shows it). Smoke Test's "Video in parts"
+clip covers the same in one minute.

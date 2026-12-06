@@ -415,19 +415,52 @@ function Initialize-YtDlp {
     return $true
 }
 
-# Runs yt-dlp for one video; returns its text answer or $null
+# Why a lookup failed, in plain English, with YouTube's own words at the end.
+# $errText = what yt-dlp printed as its error; $timedOut = it gave no answer in time.
+function Get-YtDlpReason([string]$errText, [int]$exitCode, [bool]$timedOut) {
+    if ($timedOut) { return 'yt-dlp gave no answer within 90 seconds (slow or no internet?).' }
+    $line = @(($errText -split "`r?`n") | Where-Object { $_ -match '^\s*ERROR:' } | Select-Object -First 1)
+    if ($line.Count -eq 0) { $line = @(($errText -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -Last 1) }
+    $said = ''
+    if ($line.Count -gt 0 -and $line[0]) { $said = ($line[0] -replace '^\s*ERROR:\s*', '' -replace '^\[[^\]]+\]\s*[A-Za-z0-9_-]{11}:\s*', '').Trim() }
+    # Keep YouTube's words only: drop yt-dlp's advice about cookies (Watch never uses them) and links
+    $said = ($said -replace '\s*(Use --cookies|See\s+http).*$', '' -replace [char]0x2019, "'").Trim()
+    $why = switch -Regex ($errText) {
+        'not a bot'                                        { 'YouTube asked for a sign-in to prove this PC is not a robot (a bot check), so it gave no details.'; break }
+        'restricted|network administrator|Workspace'       { 'YouTube says this video is restricted on this network or account, so it gave no details.'; break }
+        'Private video'                                    { 'The video is private on YouTube.'; break }
+        'confirm your age|age-restricted|inappropriate'    { 'YouTube wants a signed-in adult to see this video (age check).'; break }
+        'getaddrinfo|Failed to resolve|timed out|Connection|Unable to download|network is unreachable' { 'yt-dlp could not reach YouTube (is the internet working?).'; break }
+        'Video unavailable|has been removed|terminated|does not exist' { 'YouTube says the video is unavailable (removed or blocked).'; break }
+        default                                            { "yt-dlp failed (exit code $exitCode)." }
+    }
+    if ($said) { return "$why YouTube said: `"$said`"" }
+    return $why
+}
+
+# Runs yt-dlp for one video (details only). Returns @{ Json = text or $null; Error = plain reason or $null }
 function Invoke-YtDlp([string]$exe, [string]$id) {
     $psi = New-Object Diagnostics.ProcessStartInfo
     $psi.FileName = $exe
     $psi.Arguments = '--skip-download --dump-single-json --no-warnings --no-playlist "https://www.youtube.com/watch?v=' + $id + '"'
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
-    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
-    $p = [Diagnostics.Process]::Start($psi)
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8; $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+    try { $p = [Diagnostics.Process]::Start($psi) }
+    catch { return [pscustomobject]@{ Json = $null; Error = "yt-dlp could not be started ($exe): $($_.Exception.Message)" } }
     $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
-    if (-not $p.WaitForExit(90000)) { try { $p.Kill() } catch {}; return $null }
-    if ($p.ExitCode -ne 0) { return $null }
-    return $out.Result
+    if (-not $p.WaitForExit(90000)) {
+        try { $p.Kill() } catch {}
+        return [pscustomobject]@{ Json = $null; Error = (Get-YtDlpReason '' 0 $true) }
+    }
+    if ($p.ExitCode -ne 0) { return [pscustomobject]@{ Json = $null; Error = (Get-YtDlpReason $err.Result $p.ExitCode $false) } }
+    return [pscustomobject]@{ Json = $out.Result; Error = $null }
+}
+
+# Why the lookup for this video failed in this run (plain English), or $null
+function Get-YouTubeLookupError([string]$id) {
+    if ($script:YtLookupFailed.ContainsKey($id)) { return $script:YtLookupFailed[$id] }
+    return $null
 }
 
 # The saved answer for a video, or (when $online) a fresh one from YouTube. $null when none.
@@ -437,18 +470,27 @@ function Get-YouTubeLookup([string]$id, [bool]$online) {
     if (-not $online) { return $null }
     if ($script:YtLookupFailed.ContainsKey($id)) { return $null }
     if (-not (Initialize-YtDlp)) { return $null }
-    $json = $null
+    $json = $null; $why = $null
     if ($env:WATCH_YT_FAKE) {
+        # Test stand-in: <id>.json = YouTube's answer, <id>.error.txt = what yt-dlp printed when it failed
         $f = Join-Path $env:WATCH_YT_FAKE "$id.json"
+        $e = Join-Path $env:WATCH_YT_FAKE "$id.error.txt"
         if (Test-Path -LiteralPath $f) { $json = Read-YtText $f }
+        elseif (Test-Path -LiteralPath $e) { $why = Get-YtDlpReason (Read-YtText $e) 1 $false }
     } else {
-        $json = Invoke-YtDlp $script:YtDlp $id
+        $r = Invoke-YtDlp $script:YtDlp $id
+        $json = $r.Json; $why = $r.Error
         $script:YtLookupCount++
         Start-Sleep -Milliseconds 700
     }
     $rec = $null
-    if ($json) { $rec = ConvertFrom-YtDlpJson $json }
-    if (-not $rec) { $script:YtLookupFailed[$id] = $true; return $null }
+    if ($json) { $rec = ConvertFrom-YtDlpJson $json; if (-not $rec) { $why = 'yt-dlp answered, but not with the details of a video.' } }
+    if (-not $rec) {
+        if (-not $why) { $why = 'No answer for this video.' }
+        $script:YtLookupFailed[$id] = $why
+        Write-Host ("  Lookup failed for {0}: {1}" -f $id, $why) -ForegroundColor Yellow
+        return $null
+    }
     Save-YtCache $rec
     return $rec
 }

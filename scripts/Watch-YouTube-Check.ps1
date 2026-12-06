@@ -49,6 +49,8 @@ function Show-SavedVideo($s) {
     Write-Host ("    Chapters:     {0} ({1})" -f @($s.Chapters).Count, $s.ChapterSource)
     Write-Host ("    Picture:      {0}" -f $pic)
     Write-Host ("    Details from: {0}" -f $from)
+    $lookupErr = Get-YouTubeLookupError $s.Id
+    if ($lookupErr) { Write-Warn2 ("    Lookup failed: {0}" -f $lookupErr) }
     if (@($s.NotConfirmed).Count -gt 0) { Write-Warn2 ("    Not confirmed: {0}" -f (@($s.NotConfirmed) -join '; ')) }
     if (@($s.Missing).Count -eq 0) { Write-Good '    Ready to send (Watch-Phone-Sync option 7).' }
 }
@@ -72,6 +74,8 @@ function Show-Report($infos) {
     if ($bad.Count -eq 0) { Write-Good '  None. Every video has a title, channel, upload date and picture.'; return }
     foreach ($b in ($bad | Select-Object -First 40)) {
         Write-Warn2 ("  {0}  - missing: {1}" -f (Split-Path -Leaf $b.Path), (@($b.Missing) -join ', '))
+        $why = $null; if ($b.Id) { $why = Get-YouTubeLookupError $b.Id }
+        if ($why) { Write-Warn2 ("      Lookup failed: {0}" -f $why) }
     }
     if ($bad.Count -gt 40) { Write-Note ("  ...and {0} more." -f ($bad.Count - 40)) }
 }

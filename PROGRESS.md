@@ -1257,3 +1257,45 @@ mode: 174 passed. `.\gradlew.bat :tool:testDebugUnitTest :tool:assembleDebug` **
 `logs\session25-build.log`). **App code changed: a new APK is needed** (Rebuild App.cmd, then Install on
 Phone.cmd). Install it before relying on the new message; the PC side works with the app already on the phone
 (its removal list has the same format).
+
+## Session 26 — Why the YouTube lookup found nothing for two saved videos (2026-12-06)
+
+Jordan: two videos saved by hand in Downloads (fQ9Dv6xuCmY, quE_DnR5oZU) still showed channel, title and
+upload date as (missing) in Watch-YouTube-Check after installing yt-dlp and answering Y to the lookup.
+
+**What was wrong:**
+- yt-dlp 2026.12.06 is installed (winget, `...\WinGet\Packages\yt-dlp.yt-dlp_...\yt-dlp.exe`) and the script
+  finds it (`Find-YtDlp` searches the WinGet packages folder; this window's PATH sees it too).
+- **YouTube refused both lookups**: fQ9Dv6xuCmY "Sign in to confirm you're not a bot..." (bot check);
+  quE_DnR5oZU "Video unavailable. This video is restricted. Please check the Google Workspace administrator
+  and/or the network administrator restrictions."
+- **Bug in our script:** `Invoke-YtDlp` threw yt-dlp's error away (exit code not 0 = `$null`), so the check just
+  showed (missing) with no reason.
+
+**Fix (`WatchYouTube.ps1`, `Watch-YouTube-Check.ps1`):** `Invoke-YtDlp` keeps the error text (UTF-8);
+`Get-YtDlpReason` turns it into a plain-English reason (bot check, restricted, private, age check, no internet,
+removed, no answer in 90 s, otherwise the exit code) followed by YouTube's own words (yt-dlp's cookie advice and
+links cut off; Watch never uses browser cookies). The reason is printed as the lookup fails, under each saved
+video ("Lookup failed: ...") and under each line of "Videos that cannot be sent yet". `Get-YouTubeLookupError`
+gives it to callers. Test stand-in: `WATCH_YT_FAKE\<id>.error.txt` = what yt-dlp printed.
+
+**Details found by hand** (`private\youtube-details\`, git-ignored): title and channel for both from YouTube's own
+embed details (oEmbed): "Jonathan Hickman's Avenger's/Secret Wars: Full Story | Comics Explained" by Comics
+Explained, and "Entire MCU Recapped in Chronological Order | Watch Before AVENGERS: DOOMSDAY" by OneTake.
+**Upload date not confirmed** for either (no date in the embed details, a web search did not find the videos, no
+date inside the files), so it is left blank, not guessed, and listed in `notConfirmed` with description and
+chapters. Both videos still cannot be sent until a real upload date is known: add `"uploadDate": "YYYY-MM-DD"`
+to the details file (e.g. read from the video page in a browser), or run the lookup again from another network.
+
+**Tests:** `Test-YouTubeSaved.ps1` +17 checks (34 → 51): reasons for YouTube's two real errors, cookie advice
+cut, private/removed/no internet/timeout/unknown, a stand-in yt-dlp that fails (error kept, not hidden), a yt-dlp
+that cannot start, a failed lookup keeps the reason and saves nothing, and the Check report shows the reason.
+
+**Results:** `Watch-Run-Tests.cmd`: ALL TESTS PASSED (YouTube 92, YouTubeSync 25, YouTubeSaved 51,
+CollectionOrder 53, RemoveWatched 23, AppRemovals 85, WatchSafe 53, Encoder 15, LibraryTags 59, ShrinkVideo 88,
+LongVideos 83, PartsEveryCase 110, LibraryTools rules 104; `logs\session26-pc-tests.log`). The first run found
+that the lookup warning used `Write-Warn2`, which `Test-YouTube.ps1` (WatchYouTube.ps1 alone) does not have: now
+plain `Write-Host`. (Started from PowerShell 7, the .cmd gets "Get-FileHash not recognized" in Windows PowerShell
+because of the inherited module path; double-clicking it is not affected.)
+`.\gradlew.bat :tool:testDebugUnitTest :tool:assembleDebug` **PASSED** (`logs\session26-build.log`). No app code
+changed, so no new APK is needed. Nothing in Downloads was changed and nothing was sent to the phone.

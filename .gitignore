@@ -93,3 +93,6 @@ releases/*.apk
 
 ### Hand-off kit logs (stay on this PC) ###
 logs/
+
+### Marvel app study screenshots and videos (never commit) ###
+docs/marvel-app-study/

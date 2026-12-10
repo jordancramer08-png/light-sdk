@@ -69,22 +69,34 @@ class SpreadsAndSettingsTest {
     }
 
     @Test
-    fun settingsDefaultToNormalAndSmoothWithSpreadsUnturned() {
+    fun settingsDefaultToNoMarginAndSmoothWithSpreadsUnturned() {
         val settings = ComicViewSettings()
-        assertEquals(PanelMargin.NORMAL, settings.margin)
-        assertEquals(PANEL_MARGIN_FRACTION, settings.margin.fraction)
+        assertEquals(PanelMargin.NONE, settings.margin)
+        assertEquals(0f, settings.margin.fraction)
+        assertEquals(PANEL_MARGIN_FRACTION, PanelMargin.NORMAL.fraction)
         assertEquals(PanelTransition.SMOOTH, settings.transition)
         assertEquals(PANEL_MOVE_MS, settings.transition.moveMs)
         assertFalse(settings.rotateSpreads)
         assertTrue(settings.cropMargins)
-        assertEquals(PanelMargin.NORMAL, PanelMargin.fromSavedName("HUGE"))
+        // Like the Marvel app: the rest of the page hidden, the whole page after the views, not before.
+        assertTrue(settings.hideRestOfPage)
+        assertFalse(settings.wholePageFirst)
+        assertTrue(settings.wholePageLast)
+        assertEquals(PanelMargin.NONE, PanelMargin.fromSavedName("HUGE"))
+        assertEquals(PanelMargin.NONE, PanelMargin.fromSavedName(null))
+        // A margin already saved on the phone keeps its name and meaning.
+        assertEquals(PanelMargin.NORMAL, PanelMargin.fromSavedName("NORMAL"))
+        assertEquals(PanelMargin.TIGHT, PanelMargin.fromSavedName("TIGHT"))
+        assertEquals(PanelMargin.ROOMY, PanelMargin.fromSavedName("ROOMY"))
         assertEquals(PanelTransition.SMOOTH, PanelTransition.fromSavedName(null))
         assertEquals(PanelTransition.OFF, PanelTransition.fromSavedName("OFF"))
     }
 
     @Test
     fun settingsStepWithinTheirRange() {
-        assertNull(PanelMargin.TIGHT.previous)
+        assertNull(PanelMargin.NONE.previous)
+        assertEquals(PanelMargin.TIGHT, PanelMargin.NONE.next)
+        assertEquals(PanelMargin.NONE, PanelMargin.TIGHT.previous)
         assertEquals(PanelMargin.ROOMY, PanelMargin.NORMAL.next)
         assertNull(PanelMargin.ROOMY.next)
         assertNull(PanelTransition.OFF.previous)
@@ -104,14 +116,40 @@ class SpreadsAndSettingsTest {
     }
 
     @Test
-    fun theNextPanelIsReadAheadThenTheNextPagesFirst() {
-        assertEquals(PanelSpot(4, 2), nextPanelSpot(page = 4, panel = 1, panelCount = 5, nextPagePanels = 3))
-        // On the last panel, the next tap ends on the next page's first panel.
-        assertEquals(PanelSpot(5, 0), nextPanelSpot(page = 4, panel = 4, panelCount = 5, nextPagePanels = 3))
-        // A page shown whole (no panels) goes to the next page's first panel too.
-        assertEquals(PanelSpot(5, 0), nextPanelSpot(page = 4, panel = -1, panelCount = 0, nextPagePanels = 3))
-        // Nothing to read ahead: the next page has no panels, isn't known yet, or there is none.
-        assertNull(nextPanelSpot(page = 4, panel = 4, panelCount = 5, nextPagePanels = 0))
-        assertNull(nextPanelSpot(page = 4, panel = 4, panelCount = 5, nextPagePanels = null))
+    fun noMarginFitsTheViewEdgeToEdge() {
+        val page = PageGeometry(1000, 2000, 1080, 1240)
+        // A wide panel fills the screen's width exactly.
+        val wide = page.panelZoom(PixelRect(0, 0, 1000, 400), PanelMargin.NONE.fraction)
+        assertEquals(0f, page.pageLeft(wide), 0.5f)
+        assertEquals(1080f, page.shownWidth(wide), 0.5f)
+        // A tall one fills the height exactly.
+        val tall = page.panelZoom(PixelRect(0, 0, 500, 1000), PanelMargin.NONE.fraction)
+        val box = page.screenBoxOf(PixelRect(0, 0, 500, 1000), tall)
+        assertEquals(0f, box.top, 0.5f)
+        assertEquals(1240f, box.bottom, 0.5f)
+    }
+
+    @Test
+    fun theNextViewIsReadAheadThenTheNextPagesFirst() {
+        val steps = pageSteps(5, wholeFirst = false, wholeLast = false)
+        val next = pageSteps(3, wholeFirst = false, wholeLast = false)
+        assertEquals(PanelSpot(4, 2), nextPanelSpot(page = 4, step = 1, steps = steps, nextPageSteps = next))
+        // On the last view, the next tap ends on the next page's first view.
+        assertEquals(PanelSpot(5, 0), nextPanelSpot(page = 4, step = 4, steps = steps, nextPageSteps = next))
+        // A page shown whole (no views) goes to the next page's first view too.
+        assertEquals(PanelSpot(5, 0), nextPanelSpot(page = 4, step = 0, steps = listOf(WHOLE_PAGE), nextPageSteps = next))
+        // Nothing to read ahead: the next page has no views, isn't known yet, or there is none.
+        assertNull(nextPanelSpot(page = 4, step = 4, steps = steps, nextPageSteps = listOf(WHOLE_PAGE)))
+        assertNull(nextPanelSpot(page = 4, step = 4, steps = steps, nextPageSteps = null))
+    }
+
+    @Test
+    fun theWholePageStepsNeedNoSharpPieceAhead() {
+        // On the last view with Show whole page last on, the next tap shows the page fitted.
+        val steps = pageSteps(3, wholeFirst = false, wholeLast = true)
+        assertNull(nextPanelSpot(page = 0, step = 2, steps = steps, nextPageSteps = pageSteps(2, false, true)))
+        // From that whole page, the next page's first view; unless it starts whole itself.
+        assertEquals(PanelSpot(1, 0), nextPanelSpot(page = 0, step = 3, steps = steps, nextPageSteps = pageSteps(2, false, true)))
+        assertNull(nextPanelSpot(page = 0, step = 3, steps = steps, nextPageSteps = pageSteps(2, true, true)))
     }
 }

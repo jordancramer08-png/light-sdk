@@ -5,8 +5,12 @@ package com.thelightphone.reader.comics
  * every comic. Plain Kotlin, unit-tested.
  */
 
-/** Around a panel in Panels mode, this share of the screen's shorter side is left free on every side. */
+/**
+ * Around a panel in Panels mode, this share of the screen's shorter side is left free on every
+ * side. None (the default for a series with nothing saved) fits each view edge to edge.
+ */
 enum class PanelMargin(val label: String, val fraction: Float) {
+    NONE("None", 0f),
     TIGHT("Tight", 0.01f),
     NORMAL("Normal", PANEL_MARGIN_FRACTION),
     ROOMY("Roomy", 0.06f);
@@ -15,7 +19,7 @@ enum class PanelMargin(val label: String, val fraction: Float) {
     val next: PanelMargin? get() = entries.getOrNull(ordinal + 1)
 
     companion object {
-        val DEFAULT = NORMAL
+        val DEFAULT = NONE
         fun fromSavedName(name: String?): PanelMargin = entries.firstOrNull { it.name == name } ?: DEFAULT
     }
 }
@@ -41,6 +45,9 @@ enum class PanelTransition(val label: String, val moveMs: Int) {
  * left to right, or right to left (manga). [spreads]: whether wide pages count as spreads.
  * [autoAdvance]: at the end of a comic, the next one in the folder opens straight away.
  * [groupSmallPanels]: in Panels mode, tiny panels side by side are shown together ([planViews]).
+ * [hideRestOfPage]: in Panels mode, everything outside the view shown is drawn black.
+ * [wholePageFirst] / [wholePageLast]: in Panels mode, a page is shown whole before its first
+ * view / after its last, as a step of its own that waits for a tap ([pageSteps]).
  *
  * [margin], [rotateSpreads], [direction] and [spreads] are remembered per series (the comic's
  * folder), the rest for every comic. Clean up scans isn't here: it's remembered per folder ([CleanUp]).
@@ -54,4 +61,7 @@ data class ComicViewSettings(
     val spreads: SpreadSetting = SpreadSetting.DEFAULT,
     val autoAdvance: Boolean = false,
     val groupSmallPanels: Boolean = true,
+    val hideRestOfPage: Boolean = true,
+    val wholePageFirst: Boolean = false,
+    val wholePageLast: Boolean = true,
 )

@@ -29,15 +29,17 @@ import com.thelightphone.reader.comics.PlannedPanel
 import com.thelightphone.reader.comics.planViews
 import com.thelightphone.reader.comics.PanelTransition
 import com.thelightphone.reader.comics.PixelRect
-import com.thelightphone.reader.comics.WHOLE_PAGE_PAUSE_MS
+import com.thelightphone.reader.comics.WHOLE_PAGE
 import com.thelightphone.reader.comics.comicSlug
 import com.thelightphone.reader.comics.cropWithinPage
-import com.thelightphone.reader.comics.enteringPanel
+import com.thelightphone.reader.comics.enteringStep
+import com.thelightphone.reader.comics.firstViewStep
 import com.thelightphone.reader.comics.itemsAfter
 import com.thelightphone.reader.comics.movedBy
 import com.thelightphone.reader.comics.nextPanelSpot
 import com.thelightphone.reader.comics.openingPageIndex
-import com.thelightphone.reader.comics.openingPanelIndex
+import com.thelightphone.reader.comics.openingStep
+import com.thelightphone.reader.comics.pageSteps
 import com.thelightphone.reader.comics.pageLayout
 import com.thelightphone.reader.comics.pageTap
 import com.thelightphone.reader.comics.pagesToKeep
@@ -45,7 +47,7 @@ import com.thelightphone.reader.comics.panelStep
 import com.thelightphone.reader.comics.panelZoom
 import com.thelightphone.reader.comics.parentPath
 import com.thelightphone.reader.comics.rotatedRegionInPage
-import com.thelightphone.reader.comics.savedPanelNumber
+import com.thelightphone.reader.comics.savedStepNumber
 import com.thelightphone.reader.comics.sliderPage
 import com.thelightphone.reader.comics.within
 import com.thelightphone.reader.data.ComicCleanUpPreference
@@ -130,8 +132,13 @@ data class ComicViewState(
     val overlayShown: Boolean = false,
     val mode: ComicReadingMode = ComicReadingMode.DEFAULT,
     val settings: ComicViewSettings = ComicViewSettings(),
-    /** In Panels mode, the panel shown (0-based); -1 while the page is shown whole. */
+    /** In Panels mode, the view shown (0-based); -1 while the page is shown whole. */
     val panel: Int = -1,
+    /**
+     * Hide rest of page: the view shown (in the shown page's pixels), outside which everything
+     * is drawn black. Null when nothing is hidden. It changes with [zoom], so the two move together.
+     */
+    val viewBox: PixelRect? = null,
     /** While the slider is being dragged, the page it points at (0-based); the page itself follows once it rests. */
     val sliderPage: Int? = null,
     /** The reader went on past the last page: the end card ("Finished", Next in folder). */
@@ -160,10 +167,10 @@ data class ComicViewState(
 }
 
 /**
- * The panel a page opens on once its panels are known: [pick] turns the panel count into the
- * panel. Until then [saved] (1-based, 0 = whole page) is what's saved as the place.
+ * The step a page opens on once its panels are known: [pick] turns the page's steps
+ * ([pageSteps]) into the step. Until then [saved] (1-based, 0 = whole page) is what's saved as the place.
  */
-private class PanelEntry(val saved: Int, val pick: (Int) -> Int)
+private class PanelEntry(val saved: Int, val pick: (List<Int>) -> Int)
 
 /** Which sharp picture is being (or was) read ahead: this part of this page's crop, at this detail. */
 private data class AheadKey(val pageIndex: Int, val crop: PixelRect, val region: PixelRect, val sampleSize: Int)
@@ -223,8 +230,8 @@ class ComicViewModel(
     /** In Panels mode, the whole page is shown until the next tap (a double-tap). */
     private var wholePageHeld = false
 
-    /** In Panels mode, the last page is shown whole after its last panel: the next tap forward ends the comic. */
-    private var endOfComicHeld = false
+    /** In Panels mode, which of the page's steps ([stepsOf]) is shown. */
+    private var step = 0
 
     /** +1 after going forward, -1 after going back: which neighbour to read ahead. */
     private var direction = 1
@@ -236,9 +243,6 @@ class ComicViewModel(
     private var panelJob: Job? = null
     private var sliderJob: Job? = null
     private var nextJob: Job? = null
-
-    /** The pause on the whole page after its last panel, before the next page. */
-    private var advanceJob: Job? = null
 
     /** Panels mode: the sharp picture of where the next tap lands, read ahead (main thread only). */
     private var aheadSharp: SharpArea? = null
@@ -259,7 +263,7 @@ class ComicViewModel(
             val cleanedOnPc = withContext(Dispatchers.IO) { comicStore.pcPanels(meta)?.cleaned == true }
             val saved = DatabaseQueue.read { positionRepository.get(slug) }
             _state.update { it.copy(mode = mode, settings = settings, cleanUp = cleanUp, overrides = overrides, cleanedOnPc = cleanedOnPc) }
-            val entry = PanelEntry(saved?.panel ?: 0) { count -> openingPanelIndex(saved?.panel, count) }
+            val entry = PanelEntry(saved?.panel ?: 0) { steps -> openingStep(saved?.panel, steps) }
             showPage(openingPageIndex(saved?.page, pageCount), movedByReader = false, entry)
         }
     }
@@ -275,8 +279,8 @@ class ComicViewModel(
         forgetAhead()
         val current = _state.value
         if (current.pageIndex < 0) return
-        _state.update { it.copy(picture = null, zoom = PageZoom(), move = nextMove(animated = false), sharp = null) }
-        if (current.panel >= 0 && !wholePageHeld && !endOfComicHeld) showPanel(current.panel, animated = false)
+        _state.update { it.copy(picture = null, zoom = PageZoom(), move = nextMove(animated = false), sharp = null, viewBox = null) }
+        if (current.panel >= 0 && !wholePageHeld) showStep(step, animated = false)
         loadPictures(current.pageIndex)
     }
 
@@ -331,9 +335,7 @@ class ComicViewModel(
     fun setMode(mode: ComicReadingMode) {
         val current = _state.value
         if (mode == current.mode || !current.isReady || current.ended) return
-        advanceJob?.cancel()
         wholePageHeld = false
-        endOfComicHeld = false
         _state.update { it.copy(mode = mode) }
         viewModelScope.launch { modePreference.save(folder, mode) }
         // A spread is laid out differently in each mode: its picture is read again.
@@ -346,7 +348,8 @@ class ComicViewModel(
             moveZoom(startZoom() ?: PageZoom(), animated = true)
             savePosition()
         } else {
-            pendingEntry = PanelEntry(saved = 0) { count -> enteringPanel(count, forward = true) }
+            // Switching to Panels opens on the page's first view, not on its whole page.
+            pendingEntry = PanelEntry(saved = 0) { steps -> firstViewStep(steps) }
             savePosition()
             if (current.pageIndex in analyses) enterPanels(animated = true) else lookForPanels(current.pageIndex)
         }
@@ -364,11 +367,11 @@ class ComicViewModel(
         sliderJob = viewModelScope.launch {
             delay(SLIDER_REST_MS)
             _state.update { it.copy(sliderPage = null) }
-            goToPage(target) { count -> enteringPanel(count, forward = true) }
+            goToPage(target) { steps -> enteringStep(steps.size, forward = true) }
         }
     }
 
-    fun setPanelMargin(margin: PanelMargin) = changeSettings(_state.value.settings.copy(margin = margin))
+    fun setPanelMargin(margin: PanelMargin) = changeSettings(_state.value.settings.copy(margin = margin), marginPicked = true)
 
     fun setPanelTransition(transition: PanelTransition) = changeSettings(_state.value.settings.copy(transition = transition))
 
@@ -383,6 +386,12 @@ class ComicViewModel(
     fun setAutoAdvance(on: Boolean) = changeSettings(_state.value.settings.copy(autoAdvance = on))
 
     fun setGroupSmallPanels(on: Boolean) = changeSettings(_state.value.settings.copy(groupSmallPanels = on))
+
+    fun setHideRestOfPage(on: Boolean) = changeSettings(_state.value.settings.copy(hideRestOfPage = on))
+
+    fun setWholePageFirst(on: Boolean) = changeSettings(_state.value.settings.copy(wholePageFirst = on))
+
+    fun setWholePageLast(on: Boolean) = changeSettings(_state.value.settings.copy(wholePageLast = on))
 
     /**
      * "This page: spread / single page": the page shown is set by hand to the other way it
@@ -418,22 +427,14 @@ class ComicViewModel(
         updateSpreadFlag()
     }
 
-    /** Panels mode: the panels changed order or count, so the page starts again on its first panel. */
+    /** Panels mode: the panels changed order or count, so the page starts again on its first view. */
     private fun restartPanels() {
         if (_state.value.mode != ComicReadingMode.PANELS) return
-        advanceJob?.cancel()
         wholePageHeld = false
-        endOfComicHeld = false
         forgetAhead()
         val index = _state.value.pageIndex
         if (index !in analyses) return
-        if (panelsOf(index).isNotEmpty()) {
-            showPanel(0, animated = true)
-        } else {
-            _state.update { it.copy(panel = -1) }
-            moveZoom(PageZoom(), animated = true)
-            savePosition()
-        }
+        showStep(firstViewStep(stepsOf(index)), animated = true)
     }
 
     /** Clean up scans, remembered for this comic's folder. Drawn with a color filter, so nothing is read again. */
@@ -453,11 +454,11 @@ class ComicViewModel(
     // --- settings --------------------------------------------------------------------
 
     /** Saves the settings for every comic and shows their effect at once. */
-    private fun changeSettings(settings: ComicViewSettings) {
+    private fun changeSettings(settings: ComicViewSettings, marginPicked: Boolean = false) {
         val old = _state.value.settings
         if (settings == old) return
         _state.update { it.copy(settings = settings) }
-        viewModelScope.launch { settingsPreference.save(folder, settings) }
+        viewModelScope.launch { settingsPreference.save(folder, settings, marginPicked) }
         if (settings.direction != old.direction || settings.spreads != old.spreads) {
             relayoutPictures()
             restartPanels()
@@ -468,9 +469,7 @@ class ComicViewModel(
             forgetAhead()
             relayoutPictures()
             // The panel shown is zoomed again in the new crop's pixels.
-            val current = _state.value
-            val onPanel = current.mode == ComicReadingMode.PANELS && current.panel >= 0
-            if (onPanel && !wholePageHeld && !endOfComicHeld && advanceJob?.isActive != true) showPanel(current.panel, animated = false)
+            if (onView()) showStep(step, animated = false) else keepPlaceInSteps()
         }
         if (settings.rotateSpreads != old.rotateSpreads) relayoutPictures()
         if (settings.groupSmallPanels != old.groupSmallPanels) restartPanels()
@@ -478,12 +477,39 @@ class ComicViewModel(
         if (settings.margin != old.margin) {
             forgetAhead()
             // The view shown is zoomed again with the new margin (the views can change with it: never past the last).
-            val current = _state.value
-            val onPanel = current.mode == ComicReadingMode.PANELS && current.panel >= 0
-            val last = panelsOf(current.pageIndex).size - 1
-            if (onPanel && last >= 0 && !wholePageHeld && !endOfComicHeld && advanceJob?.isActive != true) {
-                showPanel(current.panel.coerceAtMost(last), animated = true)
+            if (onView()) {
+                val steps = stepsOf(_state.value.pageIndex)
+                val lastView = steps.maxOrNull() ?: WHOLE_PAGE
+                if (lastView >= 0) showStep(steps.indexOf(_state.value.panel.coerceAtMost(lastView)), animated = true)
+            } else {
+                keepPlaceInSteps()
             }
+        }
+        if (settings.hideRestOfPage != old.hideRestOfPage && onView()) showStep(step, animated = false)
+        if (settings.wholePageFirst != old.wholePageFirst || settings.wholePageLast != old.wholePageLast) keepPlaceInSteps()
+    }
+
+    /** Panels mode, a view shown (not the whole page, not waiting for panels, not held whole by a double-tap). */
+    private fun onView(): Boolean {
+        val current = _state.value
+        return current.mode == ComicReadingMode.PANELS && current.panel >= 0 && !wholePageHeld && current.pageIndex in analyses
+    }
+
+    /**
+     * The page's steps changed (Show whole page first or last switched, or the views changed on a
+     * whole page). The view shown stays; on a whole page, the first one stays first and the last
+     * one last, and one that no longer exists gives way to the nearest view.
+     */
+    private fun keepPlaceInSteps() {
+        val current = _state.value
+        if (current.mode != ComicReadingMode.PANELS || current.pageIndex !in analyses || wholePageHeld) return
+        val steps = stepsOf(current.pageIndex)
+        if (current.panel >= 0) {
+            step = steps.indexOf(current.panel).coerceAtLeast(0)
+            savePosition()
+        } else {
+            // On a whole page: the first one stays first, the last one last.
+            showStep(if (step == 0) 0 else steps.lastIndex, animated = true)
         }
     }
 
@@ -494,7 +520,7 @@ class ComicViewModel(
         if (stale.isEmpty() && _state.value.picture != null) return
         pictures.keys.removeAll(stale.toSet())
         if (index in stale) {
-            _state.update { it.copy(picture = null, zoom = PageZoom(), move = nextMove(animated = false), sharp = null) }
+            _state.update { it.copy(picture = null, zoom = PageZoom(), move = nextMove(animated = false), sharp = null, viewBox = null) }
         }
         loadPictures(index)
     }
@@ -545,6 +571,17 @@ class ComicViewModel(
         val width = if (screenWidth > 0) screenWidth else PHONE_SCREEN_WIDTH
         val height = if (screenHeight > 0) screenHeight else PHONE_SCREEN_HEIGHT
         return planViews(planned, crop, width, height, settings.margin.fraction, settings.groupSmallPanels, found.doubtful)
+    }
+
+    /**
+     * Page [index]'s steps in Panels mode ([pageSteps]): its views, with the whole page before
+     * them (Show whole page first; a doubtful page's first view already is the whole page) and
+     * after them (Show whole page last). A page with no views is one step, the whole page.
+     */
+    private fun stepsOf(index: Int): List<Int> {
+        val settings = _state.value.settings
+        val doubtful = analyses[index]?.doubtful == true
+        return pageSteps(panelsOf(index).size, settings.wholePageFirst, settings.wholePageLast, startsWhole = doubtful)
     }
 
     /** A spread opens at the edge reading starts from: the left edge going forward left to right. */
@@ -601,63 +638,45 @@ class ComicViewModel(
     /** Panels mode: a tap on the right ([forward]) or left side. */
     private fun panelTap(forward: Boolean) {
         val current = _state.value
-        if (advanceJob?.isActive == true) {
-            // Tapped during the pause on the whole page: go on at once, or back to the last panel.
-            advanceJob?.cancel()
-            if (forward) goToPage(current.pageIndex + 1) else showPanel(current.panel, animated = true)
-            return
-        }
-        if (endOfComicHeld) {
-            // The last page, whole, after its last panel: on to the end card, or back to that panel.
-            if (forward) {
-                showEnd()
-            } else {
-                endOfComicHeld = false
-                showPanel(current.panel, animated = true)
-            }
-            return
-        }
         if (wholePageHeld) {
             wholePageHeld = false
-            showPanel(current.panel, animated = true)
+            showStep(step, animated = true)
             return
         }
         // The page's panels are still being looked for: wait for them rather than skip the page.
         if (pendingEntry != null && current.pageIndex !in analyses) return
-        val count = panelsOf(current.pageIndex).size
-        when (val step = panelStep(forward, current.panel, count)) {
-            is PanelStep.ToPanel -> showPanel(step.panel, animated = true)
-            PanelStep.WholePageThenNext -> showWholePageThenNext()
+        when (val next = panelStep(forward, step, stepsOf(current.pageIndex).size)) {
+            is PanelStep.ToStep -> showStep(next.step, animated = true)
             PanelStep.NextPage -> goOn()
             PanelStep.PreviousPage -> goToPage(current.pageIndex - 1)
         }
     }
 
-    /** After the last panel: the whole page a moment, then the next page (the last page stays whole). */
-    private fun showWholePageThenNext() {
-        moveZoom(PageZoom(), animated = true)
-        val index = _state.value.pageIndex
-        if (index >= pageCount - 1) {
-            endOfComicHeld = true
-            return
-        }
-        advanceJob = viewModelScope.launch {
-            delay(_state.value.settings.transition.moveMs + WHOLE_PAGE_PAUSE_MS)
-            goToPage(index + 1)
-        }
-    }
-
-    /** Panels mode double-tap: the whole page, or back to the panel if the whole page is showing. */
+    /** Panels mode double-tap: the whole page, or back to the view if the whole page is showing. */
     private fun showWholePageOrPanel() {
         val current = _state.value
-        if (current.panel < 0 || advanceJob?.isActive == true || endOfComicHeld) return
+        if (current.panel < 0) return
         if (wholePageHeld) {
             wholePageHeld = false
-            showPanel(current.panel, animated = true)
+            showStep(step, animated = true)
         } else {
             wholePageHeld = true
             moveZoom(PageZoom(), animated = true)
         }
+    }
+
+    /** Shows step [target] of the page shown ([stepsOf]): a view, or the whole page, which waits for the next tap. Saves the place. */
+    private fun showStep(target: Int, animated: Boolean) {
+        val steps = stepsOf(_state.value.pageIndex)
+        step = target.coerceIn(0, steps.lastIndex)
+        val view = steps[step]
+        if (view != WHOLE_PAGE) {
+            showPanel(view, animated)
+            return
+        }
+        _state.update { it.copy(panel = -1) }
+        moveZoom(PageZoom(), animated)
+        savePosition()
     }
 
     /** Zooms onto [panel] of the page shown, and saves the place. */
@@ -669,18 +688,19 @@ class ComicViewModel(
         if (screenWidth > 0) {
             val crop = cropFor(current.pageIndex, found.pageWidth, found.pageHeight)
             val geometry = PageGeometry(crop.width, crop.height, screenWidth, screenHeight)
-            moveZoom(geometry.panelZoom(rect.within(crop), current.settings.margin.fraction), animated)
+            val box = rect.within(crop)
+            val hidden = if (current.settings.hideRestOfPage) box else null
+            moveZoom(geometry.panelZoom(box, current.settings.margin.fraction), animated, hidden)
         }
         savePosition()
     }
 
-    /** The page's panels are known: open it on the panel it was waiting for (or leave it whole if it has none). */
+    /** The page's panels are known: open it on the step it was waiting for (the whole page if it has no views). */
     private fun enterPanels(animated: Boolean) {
         val entry = pendingEntry ?: return
         pendingEntry = null
-        val count = panelsOf(_state.value.pageIndex).size
-        val panel = entry.pick(count)
-        if (panel >= 0) showPanel(panel, animated) else savePosition()
+        val steps = stepsOf(_state.value.pageIndex)
+        showStep(entry.pick(steps), animated)
     }
 
     /**
@@ -706,12 +726,12 @@ class ComicViewModel(
      * Turns to page [index]. In Panels mode it opens on the panel [pick] chooses from the
      * panel count: by default the first going forward, the last going back.
      */
-    private fun goToPage(index: Int, pick: ((Int) -> Int)? = null) {
+    private fun goToPage(index: Int, pick: ((List<Int>) -> Int)? = null) {
         val current = _state.value.pageIndex
         if (index !in 0 until pageCount || index == current) return
         direction = if (index > current) 1 else -1
         val forward = direction > 0
-        showPage(index, movedByReader = true, PanelEntry(saved = 0, pick ?: { count -> enteringPanel(count, forward) }))
+        showPage(index, movedByReader = true, PanelEntry(saved = 0, pick ?: { steps -> enteringStep(steps.size, forward) }))
     }
 
     /** A tap forward: the next page, or after the last one the end card. */
@@ -727,9 +747,8 @@ class ComicViewModel(
      */
     private fun showPage(index: Int, movedByReader: Boolean, entry: PanelEntry) {
         sharpJob?.cancel()
-        advanceJob?.cancel()
         wholePageHeld = false
-        endOfComicHeld = false
+        step = 0
         if (aheadKey?.pageIndex != index) forgetAhead()
         val panels = _state.value.mode == ComicReadingMode.PANELS
         pendingEntry = if (panels) entry else null
@@ -738,7 +757,7 @@ class ComicViewModel(
         _state.update {
             it.copy(
                 pageIndex = index, picture = kept, preparing = false, failed = false,
-                zoom = start, move = nextMove(animated = false), sharp = null, panel = -1, ended = false,
+                zoom = start, move = nextMove(animated = false), sharp = null, panel = -1, viewBox = null, ended = false,
                 levels = analyses[index]?.levels?.levels,
             )
         }
@@ -844,7 +863,6 @@ class ComicViewModel(
      * shows meanwhile); a note, or nothing after this one, leaves the card up.
      */
     private fun showEnd() {
-        advanceJob?.cancel()
         DatabaseQueue.write { statusRepository.markFinished(slug) }
         _state.update { it.copy(ended = true, overlayShown = false) }
         findNextInFolder()
@@ -898,16 +916,17 @@ class ComicViewModel(
     /** Pinch, drag or Full page double-tap: the page follows at once. */
     private fun setZoom(zoom: PageZoom) {
         if (zoom == _state.value.zoom) return
-        _state.update { it.copy(zoom = zoom, move = nextMove(animated = false), sharp = if (zoom.isZoomed) it.sharp else null) }
+        _state.update { it.copy(zoom = zoom, move = nextMove(animated = false), sharp = if (zoom.isZoomed) it.sharp else null, viewBox = null) }
         requestSharp()
     }
 
     /**
      * A move the viewer makes itself (to a panel, or out to the whole page). The sharp piece
      * already read stays, drawn where it belongs, until a sharper one for the new spot is read.
+     * [viewBox]: Hide rest of page's box at the new zoom (null = nothing hidden).
      */
-    private fun moveZoom(zoom: PageZoom, animated: Boolean) {
-        _state.update { it.copy(zoom = zoom, move = nextMove(animated)) }
+    private fun moveZoom(zoom: PageZoom, animated: Boolean, viewBox: PixelRect? = null) {
+        _state.update { it.copy(zoom = zoom, move = nextMove(animated), viewBox = viewBox) }
         requestSharp()
     }
 
@@ -960,9 +979,8 @@ class ComicViewModel(
         if (current.mode != ComicReadingMode.PANELS || screenWidth == 0 || sharpJob?.isActive == true) return
         val index = current.pageIndex
         if (index !in analyses) return
-        val count = panelsOf(index).size
-        val nextCount = if (index + 1 < pageCount && index + 1 in analyses) panelsOf(index + 1).size else null
-        val spot = nextPanelSpot(index, current.panel, count, nextCount) ?: return
+        val nextSteps = if (index + 1 < pageCount && index + 1 in analyses) stepsOf(index + 1) else null
+        val spot = nextPanelSpot(index, step, stepsOf(index), nextSteps) ?: return
         val found = analyses[spot.page] ?: return
         val rect = panelsOf(spot.page).getOrNull(spot.panel) ?: return
         val crop = cropFor(spot.page, found.pageWidth, found.pageHeight)
@@ -1020,12 +1038,12 @@ class ComicViewModel(
 
     // --- saving ----------------------------------------------------------------------
 
-    /** The panel saved with the page: 0 in Full page mode or for a page shown whole. */
+    /** The view saved with the page ([savedStepNumber]): 0 in Full page mode or for a page shown whole before its views. */
     private fun panelToSave(): Int {
         val current = _state.value
         return when {
             current.mode != ComicReadingMode.PANELS -> 0
-            else -> pendingEntry?.saved ?: savedPanelNumber(current.panel)
+            else -> pendingEntry?.saved ?: savedStepNumber(stepsOf(current.pageIndex), step)
         }
     }
 

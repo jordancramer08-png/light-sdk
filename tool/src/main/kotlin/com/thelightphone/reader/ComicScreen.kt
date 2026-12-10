@@ -26,11 +26,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextAlign
@@ -43,9 +45,11 @@ import com.thelightphone.reader.comics.PageGeometry
 import com.thelightphone.reader.comics.PageLayout
 import com.thelightphone.reader.comics.PageZoom
 import com.thelightphone.reader.comics.PixelRect
+import com.thelightphone.reader.comics.ScreenBox
 import com.thelightphone.reader.comics.between
 import com.thelightphone.reader.comics.cleanUpMatrix
 import com.thelightphone.reader.comics.comicSlug
+import com.thelightphone.reader.comics.screenBoxOf
 import com.thelightphone.reader.comics.sliderFraction
 import com.thelightphone.reader.data.ComicCleanUpPreference
 import com.thelightphone.reader.data.ComicMeta
@@ -80,8 +84,9 @@ private val PAGE_MESSAGE_COLOR = Color(0xFF9E9E9E)
  * to go on, left to go back, the top for the overlay (back, title, page number, slider,
  * FULL PAGE / PANELS, the mode's settings, Crop margins, Clean up scans, ADD TO LIST, DETAILS); a long press switches
  * Full page ↔ Panels. Full page: the page fitted (a spread as tall as the screen, or turned),
- * pinch or double-tap to zoom, drag to move. Panels: zoomed onto one panel at a time;
- * double-tap shows the whole page until the next tap. Going on past the last page shows the
+ * pinch or double-tap to zoom, drag to move. Panels: zoomed onto one view at a time, the rest
+ * of the page black (Hide rest of page), the whole page before or after the views as a step of
+ * its own (Show whole page first / last); double-tap shows the whole page until the next tap. Going on past the last page shows the
  * end card; its NEXT IN FOLDER hands the next comic or note back to the opener to open.
  */
 class ComicScreen(
@@ -303,6 +308,24 @@ class ComicScreen(
                 onClick = { viewModel.setGroupSmallPanels(!settings.groupSmallPanels) },
             )
             HairlineDivider()
+            OnOffRow(
+                label = "Hide rest of page",
+                isOn = settings.hideRestOfPage,
+                onClick = { viewModel.setHideRestOfPage(!settings.hideRestOfPage) },
+            )
+            HairlineDivider()
+            OnOffRow(
+                label = "Show whole page first",
+                isOn = settings.wholePageFirst,
+                onClick = { viewModel.setWholePageFirst(!settings.wholePageFirst) },
+            )
+            HairlineDivider()
+            OnOffRow(
+                label = "Show whole page last",
+                isOn = settings.wholePageLast,
+                onClick = { viewModel.setWholePageLast(!settings.wholePageLast) },
+            )
+            HairlineDivider()
         }
         OnOffRow(
             label = "Crop margins",
@@ -449,9 +472,16 @@ private class DrawnZoom {
     var crop: PixelRect? = null
     var zoom = PageZoom()
 
+    /** Hide rest of page's box as last drawn (screen pixels); null when nothing was hidden. */
+    var hidden: ScreenBox? = null
+
+    private fun samePage(page: Int, picture: ComicPagePicture?) = page == pageIndex && picture?.layout == layout && picture.crop == crop
+
     /** The last drawn zoom, if it was of [picture]'s page cropped and laid out the same; else the page fitted. */
-    fun on(page: Int, picture: ComicPagePicture?): PageZoom =
-        if (page == pageIndex && picture?.layout == layout && picture.crop == crop) zoom else PageZoom()
+    fun on(page: Int, picture: ComicPagePicture?): PageZoom = if (samePage(page, picture)) zoom else PageZoom()
+
+    /** The box last drawn with everything outside it black, on the same terms as [on]; null = nothing hidden. */
+    fun hiddenOn(page: Int, picture: ComicPagePicture?): ScreenBox? = if (samePage(page, picture)) hidden else null
 }
 
 /**
@@ -464,6 +494,7 @@ private class DrawnZoom {
 private fun ComicPage(state: ComicViewState, viewModel: ComicViewModel, modifier: Modifier) {
     val drawn = remember { DrawnZoom() }
     val start = remember(state.move) { drawn.on(state.pageIndex, state.picture) }
+    val startHidden = remember(state.move) { drawn.hiddenOn(state.pageIndex, state.picture) }
     val filter = remember(state.levels, state.cleanUp) {
         cleanUpMatrix(state.levels, state.cleanUp)?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
     }
@@ -498,8 +529,21 @@ private fun ComicPage(state: ComicViewState, viewModel: ComicViewModel, modifier
         drawPicture(picture, geometry, zoom, filter)
         val sharp = state.sharp?.takeIf {
             it.pageIndex == picture.pageIndex && it.layout == picture.layout && it.crop == picture.crop
-        } ?: return@Canvas
-        drawSharpArea(sharp, geometry, zoom, filter)
+        }
+        if (sharp != null) drawSharpArea(sharp, geometry, zoom, filter)
+        // Hide rest of page: the box slides with the page, from the one last drawn to the view's.
+        val screen = ScreenBox.screen(size.width, size.height)
+        val target = state.viewBox?.let { geometry.screenBoxOf(it, state.zoom) } ?: screen
+        val hidden = (startHidden ?: screen).towards(target, progress.value)
+        drawn.hidden = hidden.takeUnless { it.covers(size.width, size.height) }
+        drawn.hidden?.let { drawOutsideBlack(it) }
+    }
+}
+
+/** Everything outside [box] black, so only the view shows (the viewer's background is black too). */
+private fun DrawScope.drawOutsideBlack(box: ScreenBox) {
+    clipRect(box.left, box.top, box.right, box.bottom, clipOp = ClipOp.Difference) {
+        drawRect(Color.Black)
     }
 }
 

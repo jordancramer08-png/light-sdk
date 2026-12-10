@@ -21,35 +21,99 @@ class PanelReadingTest {
     }
 
     @Test
-    fun tapsWalkThroughThePanelsThenTheWholePage() {
-        assertEquals(PanelStep.ToPanel(1), panelStep(forward = true, panel = 0, panelCount = 3))
-        assertEquals(PanelStep.WholePageThenNext, panelStep(forward = true, panel = 2, panelCount = 3))
-        assertEquals(PanelStep.ToPanel(1), panelStep(forward = false, panel = 2, panelCount = 3))
-        assertEquals(PanelStep.PreviousPage, panelStep(forward = false, panel = 0, panelCount = 3))
+    fun aPagesStepsAreItsViewsWithTheWholePageBeforeOrAfterAsSet() {
+        assertEquals(listOf(0, 1, 2, WHOLE_PAGE), pageSteps(3, wholeFirst = false, wholeLast = true))
+        assertEquals(listOf(WHOLE_PAGE, 0, 1, 2), pageSteps(3, wholeFirst = true, wholeLast = false))
+        assertEquals(listOf(WHOLE_PAGE, 0, 1, 2, WHOLE_PAGE), pageSteps(3, wholeFirst = true, wholeLast = true))
+        assertEquals(listOf(0, 1, 2), pageSteps(3, wholeFirst = false, wholeLast = false))
+        // A page with no views is shown whole, once.
+        assertEquals(listOf(WHOLE_PAGE), pageSteps(0, wholeFirst = true, wholeLast = true))
+        // A doubtful page's first view already is the whole page: no second one before it.
+        assertEquals(listOf(0, 1, 2, WHOLE_PAGE), pageSteps(3, wholeFirst = true, wholeLast = true, startsWhole = true))
     }
 
     @Test
-    fun aPageWithNoPanelsTurnsAtTheNextTap() {
-        assertEquals(PanelStep.NextPage, panelStep(forward = true, panel = -1, panelCount = 0))
-        assertEquals(PanelStep.PreviousPage, panelStep(forward = false, panel = -1, panelCount = 0))
+    fun tapsWalkThroughTheViewsThenTheWholePageWhichWaitsForATap() {
+        // Views 0, 1, 2, then the whole page (step 3).
+        assertEquals(PanelStep.ToStep(1), panelStep(forward = true, step = 0, stepCount = 4))
+        assertEquals(PanelStep.ToStep(3), panelStep(forward = true, step = 2, stepCount = 4))
+        // The whole page is a step of its own: only the next tap goes on to the next page.
+        assertEquals(PanelStep.NextPage, panelStep(forward = true, step = 3, stepCount = 4))
+        assertEquals(PanelStep.ToStep(2), panelStep(forward = false, step = 3, stepCount = 4))
+        assertEquals(PanelStep.PreviousPage, panelStep(forward = false, step = 0, stepCount = 4))
     }
 
     @Test
-    fun aPageOpensOnItsFirstPanelGoingForwardAndItsLastGoingBack() {
-        assertEquals(0, enteringPanel(4, forward = true))
-        assertEquals(3, enteringPanel(4, forward = false))
-        assertEquals(-1, enteringPanel(0, forward = true))
+    fun withoutTheWholePageLastTheLastViewGoesStraightToTheNextPage() {
+        assertEquals(PanelStep.NextPage, panelStep(forward = true, step = 2, stepCount = 3))
     }
 
     @Test
-    fun theSavedPanelIsReopened() {
-        assertEquals(0, openingPanelIndex(null, 5))
-        assertEquals(0, openingPanelIndex(0, 5))
-        assertEquals(2, openingPanelIndex(3, 5))
-        assertEquals(4, openingPanelIndex(9, 5))
-        assertEquals(-1, openingPanelIndex(3, 0))
+    fun aPageWithNoViewsTurnsAtTheNextTap() {
+        assertEquals(PanelStep.NextPage, panelStep(forward = true, step = 0, stepCount = 1))
+        assertEquals(PanelStep.PreviousPage, panelStep(forward = false, step = 0, stepCount = 1))
+    }
+
+    @Test
+    fun aPageOpensOnItsFirstStepGoingForwardAndItsLastGoingBack() {
+        assertEquals(0, enteringStep(4, forward = true))
+        assertEquals(3, enteringStep(4, forward = false))
+        assertEquals(0, enteringStep(1, forward = false))
+        // Back from a page's first view lands on the previous page whole, when it ends whole.
+        val previous = pageSteps(3, wholeFirst = false, wholeLast = true)
+        assertEquals(WHOLE_PAGE, previous[enteringStep(previous.size, forward = false)])
+        // Without that step, on its last view.
+        val plain = pageSteps(3, wholeFirst = false, wholeLast = false)
+        assertEquals(2, plain[enteringStep(plain.size, forward = false)])
+        // Going forward with Show whole page first, the page opens whole.
+        val first = pageSteps(3, wholeFirst = true, wholeLast = false)
+        assertEquals(WHOLE_PAGE, first[enteringStep(first.size, forward = true)])
+    }
+
+    @Test
+    fun switchingToPanelsOpensOnTheFirstView() {
+        assertEquals(1, firstViewStep(pageSteps(3, wholeFirst = true, wholeLast = true)))
+        assertEquals(0, firstViewStep(pageSteps(3, wholeFirst = false, wholeLast = true)))
+        assertEquals(0, firstViewStep(listOf(WHOLE_PAGE)))
+    }
+
+    @Test
+    fun theSavedStepIsReopened() {
+        val steps = pageSteps(5, wholeFirst = true, wholeLast = true) // whole, 0..4, whole
+        assertEquals(0, savedStepNumber(steps, 0))
+        assertEquals(3, savedStepNumber(steps, 3))
+        // The whole page after the views is saved as one past the last view.
+        assertEquals(6, savedStepNumber(steps, 6))
+        assertEquals(0, openingStep(null, steps))
+        assertEquals(0, openingStep(0, steps))
+        assertEquals(3, openingStep(3, steps))
+        assertEquals(6, openingStep(6, steps))
+        // Without the whole page last, a number past the views opens the last view.
+        val plain = pageSteps(5, wholeFirst = false, wholeLast = false)
+        assertEquals(2, openingStep(3, plain))
+        assertEquals(4, openingStep(9, plain))
+        assertEquals(0, openingStep(3, listOf(WHOLE_PAGE)))
+        assertEquals(0, savedStepNumber(listOf(WHOLE_PAGE), 0))
         assertEquals(3, savedPanelNumber(2))
         assertEquals(0, savedPanelNumber(-1))
+    }
+
+    @Test
+    fun theHiddenBoxIsTheViewOnTheScreenAndSlidesBetweenViews() {
+        val panel = PixelRect(0, 0, 1000, 400)
+        val zoom = geometry.panelZoom(panel, marginFraction = 0f)
+        val box = geometry.screenBoxOf(panel, zoom)
+        assertEquals(0f, box.left, 0.5f)
+        assertEquals(1080f, box.right, 0.5f)
+        assertEquals(1080f * 0.4f, box.bottom - box.top, 0.5f)
+        // Centred top to bottom, black above and below.
+        assertEquals((1240f - 432f) / 2f, box.top, 0.5f)
+        assertTrue(!box.covers(1080f, 1240f))
+        assertTrue(ScreenBox.screen(1080f, 1240f).covers(1080f, 1240f))
+        // Halfway between the whole screen and the view.
+        val half = ScreenBox.screen(1080f, 1240f).towards(box, 0.5f)
+        assertEquals(box.top / 2f, half.top, 0.5f)
+        assertEquals(box, ScreenBox.screen(1080f, 1240f).towards(box, 1f))
     }
 
     @Test

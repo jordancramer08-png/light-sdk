@@ -139,10 +139,12 @@ reader/
     ScanCleanUp.kt      ColorImage, shrinkColorToLongSide, PageLevels / measureLevels, CleanUp
                         (Off/Auto/Strong), channelStretches, cleanUpMatrix, leveledGray (detector's gray)
     RegionPanelDetector.kt  findRegionPanels (flood the gutter, connected regions), readingOrder
-    PanelReading.kt     Panels mode (§12 part 4): ComicReadingMode, panelStep (where a tap goes),
-                        enteringPanel, openingPanelIndex / savedPanelNumber, panelZoom (a panel
+    PanelReading.kt     Panels mode (§12 part 4): ComicReadingMode, pageSteps (a page's views plus
+                        its whole-page steps), panelStep (where a tap goes), enteringStep,
+                        firstViewStep, openingStep / savedStepNumber, panelZoom (a panel
                         filling the screen), between (the animated move between two zooms),
-                        nextPanelSpot (where the next tap lands, to read it sharply ahead)
+                        nextPanelSpot (where the next tap lands, to read it sharply ahead),
+                        screenBoxOf / ScreenBox (Hide rest of page's box on the screen)
     ViewPlanner.kt      planViews (§12 "Views": small panels grouped, long ones divided, a doubtful
                         page whole first), cutAt (the emptiest line), panelInk
   data/
@@ -773,26 +775,40 @@ waits a moment to be sure it isn't a double-tap.
   phone clockwise to read it. Sharp pieces of a turned page are read from the page
   (`rotatedRegionInPage`) and turned too. In Panels mode a spread is laid out like any page.
   Switching mode or Rotate spreads reads a spread's picture again for its new layout.
-- **Panels mode**: the page zoomed so the current panel fills the screen less a margin
-  (**Panel margin**: Tight 1%, **Normal 3% (default)**, Roomy 6% of the screen's shorter side;
-  `PanelMargin`, `panelZoom`), centered even at the page's edge (the page may sit past its
+- **Panels mode** (framed like the Marvel app, `docs/MARVEL_APP_STUDY.md` §B): the page zoomed
+  so the current panel fills the screen less a margin (**Panel margin**: **None 0% (default
+  for a series with nothing saved: each view edge to edge)**, Tight 1%, Normal 3%, Roomy 6% of
+  the screen's shorter side; `PanelMargin`, `panelZoom`), centered even at the page's edge (the page may sit past its
   edge here, unlike pinching), at most 4×. A tap on the right moves to the next panel in
   reading order, on the left to the previous one, sliding there (**Panel transition**: Off =
   a jump, Fast 150 ms, **Smooth 250 ms (default)**; `PanelTransition`; `between` moves the
   part on screen evenly; drawn in ComicScreen with an `Animatable` for `ZoomMove.durationMs`,
   from wherever the page was last drawn, so a tap mid-move carries on smoothly). Every move
   the viewer makes itself (to a panel, out to the whole page, switching mode) uses that speed.
-  After the last panel the page zooms out whole, stays 0.7 s (`WHOLE_PAGE_PAUSE_MS`, after the
-  move), then the next page opens on its first panel (a tap during the pause goes on at once;
-  a left tap returns to the last panel). On the comic's last page it stays whole: the next
-  tap forward shows the end card, a left tap returns to the last panel.
-  Going back from a page's first panel opens the previous page on its last panel; the slider
-  opens a page on its first. A page with no panels (or one that can't be read) is shown
-  whole, and the next tap turns the page. Double-tap shows the whole page until the next tap,
-  which returns to the panel. Pinch and drag do nothing in Panels mode. Switching to Full
-  page zooms out to the whole page; switching to Panels goes to the page's first panel.
+  - **Hide rest of page** (overlay, "All comics", Panels mode; key `comic_hide_rest_of_page`, a
+    boolean; missing = On): everything on the screen outside the view shown is drawn black
+    (`ComicViewState.viewBox`, `screenBoxOf`; a clip drawn over the page in ComicScreen), so only
+    the one view shows; neighbouring panels are hidden, not dimmed. The black box slides with the
+    page during a move (`ScreenBox.towards`) and opens out to the whole screen on a whole-page step.
+    Off: the rest of the page shows round the view, as before.
+  - **Steps** (`pageSteps`): a page is its views, plus the whole page fitted as a step of its own
+    before them (**Show whole page first**, key `comic_whole_page_first`; missing = Off) and after
+    them (**Show whole page last**, key `comic_whole_page_last`; missing = On); both in the
+    overlay's "All comics", Panels mode, booleans. A whole-page step **waits for a tap**: nothing
+    moves on by itself. A tap on the right goes to the next step, past the last step to the next
+    page's first step (with Show whole page last Off, the last view goes straight to the next
+    page); on the comic's last page, to the end card. A tap on the left goes to the previous step,
+    before the first to the previous page's **last** step: with Show whole page last On, back from
+    a page's first view shows the previous page whole, and back again steps through its views in
+    reverse. A doubtful page's first view already is its whole page, so Show whole page first adds
+    no second one. Switching either setting keeps the view shown (on a whole page that's gone,
+    the nearest view). The slider opens a page on its first step.
+  A page with no panels (or one that can't be read) is one step, shown whole; the next tap
+  turns the page. Double-tap shows the whole page until the next tap, which returns to the
+  view. Pinch and drag do nothing in Panels mode. Switching to Full page zooms out to the whole
+  page; switching to Panels goes to the page's first view (never a whole-page step).
   Everything here that says "panel" steps through the page's **views** (below), and the saved
-  `panel` is the view's number.
+  `panel` is the view's number (`savedStepNumber`).
 - **Views** (`comics/ViewPlanner.kt`, `planViews`; the merge-and-divide idea is from chika,
   github.com/batunii/chika, MPL: idea only, no code). Between the detector and the viewer
   (`ComicViewModel.panelsOf`), each page's panels, in reading order, become views, worked out
@@ -837,13 +853,15 @@ waits a moment to be sure it isn't a double-tap.
 - **Overlay** (top 15% tap; any tap on the page hides it): at the top, the theme's colors,
   back, the title, "Page 12 of 30", a slider (`LightTouchableProgressBar`, not drawn for a
   one-page comic), the FULL PAGE / PANELS bar, then the settings of the mode in use: in
-  Panels "Panel margin ‹ Normal ›" and "Panel transition ‹ Smooth ›" (`StepperRow`), in Full
+  Panels "Panel margin ‹ None ›" and "Panel transition ‹ Smooth ›" (`StepperRow`), "Group small
+  panels", "Hide rest of page", "Show whole page first" and "Show whole page last" (`OnOffRow`), in Full
   page "Rotate spreads On/Off" (`OnOffRow`); then, in both modes, "Crop margins On/Off"
   (`OnOffRow`) and "Clean up scans ‹ Auto ›" (`StepperRow`: Off, Auto, Strong). They apply at
   once (a new margin re-zooms the panel shown; Crop margins reads the page again) and are
-  remembered for every comic (`ComicViewSettingsPreference`: keys `comic_panel_margin`,
-  `comic_panel_transition`, each the enum name, `comic_rotate_spreads` and
-  `comic_crop_margins`, booleans; missing/unknown = the default), except Clean up scans,
+  remembered for every comic (`ComicViewSettingsPreference`: key `comic_panel_transition`, the
+  enum name, `comic_rotate_spreads`, `comic_crop_margins`, `comic_hide_rest_of_page`,
+  `comic_whole_page_first` and `comic_whole_page_last`, booleans; missing/unknown = the
+  default; the margin is per series, below), except Clean up scans,
   remembered per folder (`ComicCleanUpPreference`: key `comic_clean_up:<folder path>`, "" for
   the top folder, the `CleanUp` name; missing/unknown = Auto).
 - **Crop margins** (default On): the page shown is its crop box (Page analysis, below), in
@@ -863,7 +881,7 @@ waits a moment to be sure it isn't a double-tap.
   number follows the finger; the page itself opens once the finger rests 200 ms
   (`SLIDER_REST_MS`), so pages dragged past are never read or saved. At the bottom, ADD TO
   LIST (→ AddToListScreen) and DETAILS (→ ComicDetailsScreen, "Comic details" below).
-- **End card** (a tap forward on the last page, fitted or after its last panel): the theme's
+- **End card** (a tap forward on the last page, fitted or after its last step): the theme's
   colors; top bar back (leaves the comic) and "Finished"; the title, "Finished" (accent), then
   "Next in folder" (lighter) and its title — the next comic that can open, or note file
   ("… (note)"), after this one in its folder's order (`itemsAfter`; a comic not read yet is
@@ -891,7 +909,7 @@ waits a moment to be sure it isn't a double-tap.
   reads only the pages shown and next. Saving the place is one small row
   (`comic_position`); the slider waits for the finger to rest (above).
 - **Place and status**: it opens on the saved page (`openingPageIndex`, page 1 the first
-  time), and in Panels mode on the saved panel (`openingPanelIndex`; 0 or none = the first).
+  time), and in Panels mode on the saved step (`openingStep`; 0 or none = the page's first step).
   Opening counts as opening the comic: Want to Read → Reading, and its
   `comic_position` is stamped now. Every page turn, panel move or slider jump saves the page
   and panel (0 in Full page mode or for a page shown whole; through
@@ -904,9 +922,13 @@ waits a moment to be sure it isn't a double-tap.
   Panel margin (`margin`, the "zoom level" of Panels mode), Rotate spreads (`rotate_spreads`),
   Direction (`direction`, `ReadingDirection`: Left to right / Right to left) and Spreads
   (`spreads`, `SpreadSetting`: Auto / Off), plus Clean up scans as before. A series with nothing
-  saved starts with the mode, margin and Rotate spreads used last (the old global keys, still
-  written on every change), left to right and spreads Auto. Panel transition, Crop margins,
-  Auto-advance (`comic_auto_advance`) and Group small panels (`comic_group_panels`) stay one
+  saved starts with the mode and Rotate spreads used last (the old global keys, still written on
+  every change), the margin last picked by hand in the overlay (`comic_panel_margin_picked`,
+  written only when the margin itself changes), else **None**; left to right and spreads Auto.
+  (The old `comic_panel_margin` key was written with any setting's change, so it held Normal for
+  anyone who never picked a margin; it is no longer read. A margin already saved for a series
+  is kept.) Panel transition, Crop margins, Auto-advance (`comic_auto_advance`), Group small
+  panels (`comic_group_panels`), Hide rest of page and Show whole page first / last stay one
   setting for every comic.
 - **Right to left** (manga): `pageTap(rightToLeft = true)` mirrors the tap zones (the right 30%
   goes back); panels are read from the right in each row (`orderPanels` mirrors the page, runs
@@ -1152,5 +1174,6 @@ strings. `version` is 1 (for later changes; not checked yet). The folder list do
 it (only `.cbz` and `.txt` are shown).
 
 **`comic_position`** (database version 4): `slug` (PK, "comic:<path>"), `page` (1-based),
-`panel` (0 = whole page, else the panel, 1-based, in Panels mode), `updatedAt`. Reads and writes go
+`panel` (0 = whole page, or the whole page before the views; else the view, 1-based, in Panels
+mode; one past the last view = the whole page after them, Show whole page last), `updatedAt`. Reads and writes go
 through `DatabaseQueue`.

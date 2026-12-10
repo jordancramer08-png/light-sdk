@@ -5,8 +5,8 @@ import kotlin.math.min
 
 /**
  * Panel-by-panel reading (CLAUDE.md 12, part 4): which panel a tap goes to, and how a page is
- * zoomed so one panel fills the screen. Plain Kotlin, so it runs in PC tests. Panel numbers
- * here are 0-based; -1 means the whole page.
+ * zoomed so one panel fills the screen. Plain Kotlin, so it runs in PC tests. A page is a list of
+ * steps ([pageSteps]): its views, 0-based, and [WHOLE_PAGE] (-1) for the whole page before or after them.
  */
 
 /** How the comic viewer shows pages: whole, or one panel at a time. */
@@ -28,60 +28,119 @@ const val PANEL_MARGIN_FRACTION = 0.03f
 /** How long the move from one panel to the next takes (the Smooth transition). */
 const val PANEL_MOVE_MS = 250
 
-/** After a page's last panel, the whole page shows this long before the next page. */
-const val WHOLE_PAGE_PAUSE_MS = 700L
+/** A page step that shows the whole page (fitted) instead of one of its views. */
+const val WHOLE_PAGE = -1
+
+/**
+ * The steps of one page in Panels mode, in reading order: each is a view's number (0-based) or
+ * [WHOLE_PAGE]. [wholeFirst] and [wholeLast] are the Show whole page first / last settings.
+ * [startsWhole]: the first view already is the whole page (a doubtful page), so no second whole
+ * step goes before it. A page with no views is one step: the whole page.
+ */
+fun pageSteps(viewCount: Int, wholeFirst: Boolean, wholeLast: Boolean, startsWhole: Boolean = false): List<Int> {
+    if (viewCount <= 0) return listOf(WHOLE_PAGE)
+    val steps = mutableListOf<Int>()
+    if (wholeFirst && !startsWhole) steps += WHOLE_PAGE
+    steps += 0 until viewCount
+    if (wholeLast) steps += WHOLE_PAGE
+    return steps
+}
 
 /** Where a tap goes in Panels mode. */
 sealed interface PanelStep {
-    /** Move to this panel of the same page. */
-    data class ToPanel(val panel: Int) : PanelStep
-
-    /** The last panel was shown: show the whole page a moment, then the next page. */
-    data object WholePageThenNext : PanelStep
+    /** Move to this step of the same page ([pageSteps]). */
+    data class ToStep(val step: Int) : PanelStep
 
     data object NextPage : PanelStep
     data object PreviousPage : PanelStep
 }
 
 /**
- * The step for a tap forward (right side) or back (left side) while [panel] of [panelCount]
- * panels is shown. A page with no panels (or shown whole) turns straight to the next or previous page.
+ * The step for a tap forward (right side) or back (left side) while step [step] of a page's
+ * [stepCount] steps is shown. Past the page's last step comes the next page, before its first the previous one.
  */
-fun panelStep(forward: Boolean, panel: Int, panelCount: Int): PanelStep = when {
-    panelCount == 0 || panel < 0 -> if (forward) PanelStep.NextPage else PanelStep.PreviousPage
-    forward && panel < panelCount - 1 -> PanelStep.ToPanel(panel + 1)
-    forward -> PanelStep.WholePageThenNext
-    panel > 0 -> PanelStep.ToPanel(panel - 1)
+fun panelStep(forward: Boolean, step: Int, stepCount: Int): PanelStep = when {
+    forward && step + 1 < stepCount -> PanelStep.ToStep(step + 1)
+    forward -> PanelStep.NextPage
+    step > 0 && stepCount > 0 -> PanelStep.ToStep(min(step, stepCount) - 1)
     else -> PanelStep.PreviousPage
 }
 
-/** The panel a page opens on: the first when reading forward, the last when going back; -1 with no panels. */
-fun enteringPanel(panelCount: Int, forward: Boolean): Int = when {
-    panelCount == 0 -> -1
-    forward -> 0
-    else -> panelCount - 1
+/** The step a page opens on: its first reading forward, its last going back (the whole page, when Show whole page last is on). */
+fun enteringStep(stepCount: Int, forward: Boolean): Int = if (forward || stepCount <= 0) 0 else stepCount - 1
+
+/** The first step that shows a view, else 0 (switching to Panels mode opens on a view, not the whole page). */
+fun firstViewStep(steps: List<Int>): Int = steps.indexOfFirst { it != WHOLE_PAGE }.coerceAtLeast(0)
+
+/**
+ * What is saved for step [step] of [steps]: the view's number 1-based, 0 for the whole page
+ * before the views (or a page with none), and one past the last view for the whole page after them.
+ */
+fun savedStepNumber(steps: List<Int>, step: Int): Int {
+    val view = steps.getOrNull(step) ?: return 0
+    if (view != WHOLE_PAGE) return view + 1
+    val viewCount = steps.count { it != WHOLE_PAGE }
+    return if (viewCount > 0 && step == steps.lastIndex && step > 0) viewCount + 1 else 0
 }
 
-/** The panel a comic reopens on: the saved one (1-based, 0 = whole page means the first), never past the last. */
-fun openingPanelIndex(savedPanel: Int?, panelCount: Int): Int =
-    if (panelCount == 0) -1 else ((savedPanel ?: 1).coerceAtLeast(1) - 1).coerceAtMost(panelCount - 1)
+/**
+ * The step a comic reopens on from its saved number ([savedStepNumber]): 0 or none = the
+ * page's first step; past the last view = the whole page after them if that step is on, else the last view.
+ */
+fun openingStep(savedPanel: Int?, steps: List<Int>): Int {
+    if (savedPanel == null || savedPanel <= 0) return 0
+    val viewCount = steps.count { it != WHOLE_PAGE }
+    if (viewCount == 0) return 0
+    val view = savedPanel - 1
+    if (view >= viewCount && steps.size > 1 && steps.last() == WHOLE_PAGE) return steps.lastIndex
+    return steps.indexOf(view.coerceAtMost(viewCount - 1))
+}
 
 /** What is saved for a panel: 1-based, 0 for the whole page. */
 fun savedPanelNumber(panel: Int): Int = if (panel < 0) 0 else panel + 1
 
-/** One panel of one page (both 0-based). */
+/** One view of one page (both 0-based). */
 data class PanelSpot(val page: Int, val panel: Int)
 
 /**
- * Where the next forward tap will land on a panel, so its sharp picture can be read ahead:
- * the next panel of this page, else the first panel of the next page. [panel] -1 is the
- * whole page; [nextPagePanels] is null when the next page's panels aren't known (or there is
- * no next page). Null when the next tap won't land on a panel.
+ * Where the next forward tap will land on a view, so its sharp picture can be read ahead: the
+ * next step of this page if it is a view, else (past the page's last step) the next page's
+ * first step if that is a view. [nextPageSteps] is null when the next page's steps aren't
+ * known (or there is no next page). Null when the next tap won't land on a view.
  */
-fun nextPanelSpot(page: Int, panel: Int, panelCount: Int, nextPagePanels: Int?): PanelSpot? = when {
-    panel >= 0 && panel < panelCount - 1 -> PanelSpot(page, panel + 1)
-    nextPagePanels != null && nextPagePanels > 0 -> PanelSpot(page + 1, 0)
-    else -> null
+fun nextPanelSpot(page: Int, step: Int, steps: List<Int>, nextPageSteps: List<Int>?): PanelSpot? {
+    val next = if (step + 1 < steps.size) steps[step + 1] else nextPageSteps?.firstOrNull() ?: WHOLE_PAGE
+    if (next == WHOLE_PAGE) return null
+    return PanelSpot(if (step + 1 < steps.size) page else page + 1, next)
+}
+
+/**
+ * Where box [box] (in the shown page's pixels) is on the screen at [zoom]: for Hide rest of
+ * page, everything outside it is drawn black.
+ */
+fun PageGeometry.screenBoxOf(box: PixelRect, zoom: PageZoom): ScreenBox {
+    val scale = scale(zoom)
+    val left = pageLeft(zoom)
+    val top = pageTop(zoom)
+    return ScreenBox(left + box.left * scale, top + box.top * scale, left + box.right * scale, top + box.bottom * scale)
+}
+
+/** A box in screen pixels. */
+data class ScreenBox(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    /** The box a fraction [t] (0 to 1) of the way to [to], for the move between two views. */
+    fun towards(to: ScreenBox, t: Float): ScreenBox = when {
+        t >= 1f -> to
+        t <= 0f -> this
+        else -> ScreenBox(left + (to.left - left) * t, top + (to.top - top) * t, right + (to.right - right) * t, bottom + (to.bottom - bottom) * t)
+    }
+
+    /** True when the box covers the whole screen ([width] × [height]): nothing to hide. */
+    fun covers(width: Float, height: Float): Boolean = left <= 0f && top <= 0f && right >= width && bottom >= height
+
+    companion object {
+        /** The whole screen: nothing hidden. */
+        fun screen(width: Float, height: Float) = ScreenBox(0f, 0f, width, height)
+    }
 }
 
 /**

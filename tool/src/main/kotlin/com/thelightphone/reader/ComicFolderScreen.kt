@@ -17,6 +17,7 @@ import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
 import com.thelightphone.sdk.ui.LightBarButton
+import com.thelightphone.sdk.ui.LightBottomBar
 import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
@@ -46,8 +47,10 @@ class ComicFolderViewModel(
 
 /**
  * One folder inside the comics folder, opened from a folder row (CLAUDE.md 12): its
- * subfolders, then its comics and notes, in file-name order. The ⋯ at the top right opens
- * the folder's menu (Remove from phone).
+ * header (the comic to continue, or the first one to start, and the folder's counts), its
+ * subfolders, then its comics and notes, in file-name order. CONTINUE (or START) at the
+ * bottom opens the header's comic. The ⋯ at the top right opens the folder's menu (Remove
+ * from phone).
  */
 class ComicFolderScreen(
     sealedActivity: SealedLightActivity,
@@ -120,9 +123,23 @@ class ComicFolderScreen(
             when {
                 loaded == null -> Unit
                 loaded.entries.isEmpty() -> CenteredMessage("This folder is empty.")
-                else -> ComicEntryList(state = loaded, coverFile = store::coverFile, onOpen = { openComicEntry(it, store) })
+                else -> ComicEntryList(
+                    state = loaded,
+                    coverFile = store::coverFile,
+                    onOpen = { openComicEntry(it, store) },
+                    modifier = Modifier.weight(1f),
+                )
             }
+            loaded?.header?.let { ContinueBar(it) }
         }
+    }
+
+    /** CONTINUE (or START) at the bottom, always in reach while the list scrolls; opens the header's comic. */
+    @Composable
+    private fun ContinueBar(header: FolderHeader) {
+        val comic = header.comic
+        if (!comic.canOpen) return
+        LightBottomBar(items = listOf(LightBarButton.Text(text = header.buttonText, onClick = { openComicEntry(comic, store) })))
     }
 }
 

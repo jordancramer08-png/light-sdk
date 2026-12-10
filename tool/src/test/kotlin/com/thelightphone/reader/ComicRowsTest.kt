@@ -81,6 +81,60 @@ class ComicRowsTest {
     }
 
     @Test
+    fun progressBarOnlyForComicsPartway() {
+        assertEquals(0.4f, comicProgressFraction(meta, position(12), ReadingStatus.READING))
+        assertEquals(1f, comicProgressFraction(meta, position(99), ReadingStatus.READING)) // kept on the comic
+        assertNull(comicProgressFraction(meta, null, ReadingStatus.WANT_TO_READ)) // not started
+        assertNull(comicProgressFraction(meta, position(12), ReadingStatus.FINISHED)) // the text says Finished
+        assertNull(comicProgressFraction(null, position(3), ReadingStatus.READING)) // not read yet
+        assertNull(comicProgressFraction(meta.copy(pages = emptyList(), problem = true), position(1), ReadingStatus.READING))
+        val entry = comicEntry(path, meta, mapOf(comicSlug(path) to position(15)), emptyMap())
+        assertEquals(0.5f, entry.progressFraction)
+    }
+
+    private val folder = "Marvel/Avengers"
+    private val comics = listOf("$folder/01.cbz", "$folder/02.cbz", "$folder/03.cbz")
+    private fun at(path: String, time: Long) = ComicPosition(comicSlug(path), 5, 0, time)
+
+    @Test
+    fun folderStartsAtItsFirstComicWhenNothingWasOpened() {
+        // A comic opened in another folder doesn't count.
+        val elsewhere = listOf(at("Marvel/Avengers Two/01.cbz", 9))
+        assertEquals(FolderTarget("$folder/01.cbz", starting = true), folderTarget(folder, comics, elsewhere, emptyMap()) { true })
+        assertNull(folderTarget(folder, emptyList(), emptyList(), emptyMap()) { true })
+    }
+
+    @Test
+    fun folderContinuesTheComicOpenedLast() {
+        val positions = listOf(at(comics[0], 1), at(comics[1], 5), at("$folder/Annuals/a.cbz", 3))
+        assertEquals(FolderTarget(comics[1], starting = false), folderTarget(folder, comics, positions, emptyMap()) { true })
+        // One taken off the phone is skipped.
+        assertEquals(FolderTarget("$folder/Annuals/a.cbz", starting = false), folderTarget(folder, comics, positions, emptyMap()) { it != comics[1] })
+    }
+
+    @Test
+    fun aFinishedComicContinuesWithTheNextOne() {
+        val positions = listOf(at(comics[1], 5))
+        val finished = mapOf(comicSlug(comics[1]) to ReadingStatus.FINISHED)
+        assertEquals(FolderTarget(comics[2], starting = false), folderTarget(folder, comics, positions, finished) { true })
+        // The last one finished: nothing after it, so it stays.
+        val lastDone = mapOf(comicSlug(comics[2]) to ReadingStatus.FINISHED)
+        assertEquals(FolderTarget(comics[2], starting = false), folderTarget(folder, comics, listOf(at(comics[2], 5)), lastDone) { true })
+    }
+
+    @Test
+    fun folderHeaderWords() {
+        assertEquals("12 comics · 3 finished", folderHeaderCountText(12, 3, "x"))
+        assertEquals("1 comic · 0 finished", folderHeaderCountText(1, 0, "x"))
+        assertEquals("3 folders", folderHeaderCountText(0, 0, "3 folders"))
+        val comic = comicEntry(path, meta, emptyMap(), emptyMap())
+        assertEquals("Start reading", FolderHeader(comic, starting = true, "").label)
+        assertEquals("START", FolderHeader(comic, starting = true, "").buttonText)
+        assertEquals("Continue reading", FolderHeader(comic, starting = false, "").label)
+        assertEquals("CONTINUE", FolderHeader(comic, starting = false, "").buttonText)
+    }
+
+    @Test
     fun detailRows() {
         val rows = comicDetailRows(meta, null, ReadingStatus.WANT_TO_READ, Locale.US, ZoneOffset.UTC)
         assertEquals(

@@ -16,6 +16,7 @@ import com.thelightphone.reader.data.ComicMeta
 import com.thelightphone.reader.data.ComicPosition
 import com.thelightphone.reader.data.ComicPositionRepository
 import com.thelightphone.reader.data.ComicStore
+import com.thelightphone.reader.data.CoverImages
 import com.thelightphone.reader.data.DatabaseQueue
 import com.thelightphone.reader.data.ReadingStatusRepository
 import com.thelightphone.reader.data.readerDatabase
@@ -38,8 +39,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The comic's details, saved place and status, once read. */
-data class ComicDetailsState(val details: ComicDetails, val position: ComicPosition?, val status: ReadingStatus)
+/** The comic's details, saved place, status and large cover (its first page), once read. */
+data class ComicDetailsState(
+    val details: ComicDetails,
+    val position: ComicPosition?,
+    val status: ReadingStatus,
+    val cover: CoverPicture = CoverPicture.Missing,
+)
 
 class ComicDetailsViewModel(
     private val meta: ComicMeta,
@@ -56,11 +62,16 @@ class ComicDetailsViewModel(
 
     init {
         viewModelScope.launch {
+            // The cover is read before anything shows, so the page doesn't jump when it arrives.
+            val cover = CoverCache.loadBitmap(largeCoverKey()) { store.firstPageBytes(meta)?.let(CoverImages::decodeLarge) }
             val details = withContext(Dispatchers.IO) { store.details(meta) }
             val (position, status) = DatabaseQueue.read { positionRepository.get(slug) to statusRepository.get(slug) }
-            _state.value = ComicDetailsState(details, position, status)
+            _state.value = ComicDetailsState(details, position, status, cover)
         }
     }
+
+    /** The large cover's key in [CoverCache]: it changes when the comic file does. */
+    private fun largeCoverKey() = "comic-large/${meta.path}/${meta.source.size}/${meta.source.modified}"
 
     /** Shows the new status at once and saves it (the save finishes even if the screen closes). */
     fun changeStatus(newStatus: ReadingStatus) {
@@ -70,8 +81,8 @@ class ComicDetailsViewModel(
 }
 
 /**
- * Facts about one comic, reached from its screen's DETAILS button (CLAUDE.md 12): series and
- * issue as the title, then the story title, date, creators, publisher, summary and the notes
+ * Facts about one comic, reached from Comic Settings' DETAILS button (CLAUDE.md 12): its large
+ * cover (the first page), series and issue as the title, then the story title, date, creators, publisher, summary and the notes
  * from the file name (each left out when unknown), its reading status (the one thing that
  * can be changed here), then pages, progress and file details. REMOVE FROM PHONE at the
  * bottom asks first; once the comic is removed this hands back true, so the viewer closes too.
@@ -118,6 +129,7 @@ class ComicDetailsScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 1f.gridUnitsAsDp()),
         ) {
+            DetailsCover(loaded.cover)
             AboutTheComic(loaded.details, title)
             HairlineDivider()
             StatusChoices(current = loaded.status, onSelect = viewModel::changeStatus)

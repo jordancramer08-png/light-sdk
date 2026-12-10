@@ -1,5 +1,6 @@
 package com.thelightphone.reader
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -52,9 +53,24 @@ object CoverCache {
     fun cached(key: String): CoverPicture? = pictures[key]
 
     /** Reads the picture from [file] off the main thread, and keeps it. */
-    suspend fun load(file: File, key: String): CoverPicture {
+    suspend fun load(file: File, key: String): CoverPicture = load(key) { read(file) }
+
+    /** Makes the picture with [read] off the main thread (null = there is none), and keeps it. */
+    suspend fun loadBitmap(key: String, read: () -> Bitmap?): CoverPicture = load(key) {
+        val bitmap = try {
+            read()
+        } catch (e: Exception) {
+            null
+        } catch (e: OutOfMemoryError) {
+            null
+        }
+        bitmap?.prepareToDraw()
+        bitmap?.let { CoverPicture.Found(it.asImageBitmap()) } ?: CoverPicture.Missing
+    }
+
+    private suspend fun load(key: String, read: () -> CoverPicture): CoverPicture {
         cached(key)?.let { return it }
-        val picture = withContext(Dispatchers.IO) { read(file) }
+        val picture = withContext(Dispatchers.IO) { read() }
         keep(key, picture)
         return picture
     }

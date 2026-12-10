@@ -34,3 +34,18 @@ Things to check on the phone after installing. One section per phase of the Marv
 15. Try Remove from phone on a comic you can send again: from Comic Settings, DETAILS, REMOVE FROM PHONE, REMOVE. You should land on the folder (or list) without that comic, not on the comic.
 16. Moving from panel to panel should still be an instant jump.
 17. Try a Light, Sepia and Night theme: both overlay bars and the settings screen should use the theme's colors and be easy to read.
+
+## Phase 4 - Library look
+
+1. The first time you open the Comics section after installing, every comic's row says "Preparing…" for a moment and its cover fills in, one by one. This happens once (the covers are being made again at the larger size). Panels already found are not looked for again.
+2. In the Comics section, the comic rows should be taller with much bigger covers, about two and a half rows on the screen. Folder and note rows are the same height, with their arrow or pencil block the size of a cover.
+3. Open a folder with many comics (50 or more) and scroll quickly to the bottom and back to the top. Scrolling should stay smooth, covers should fill in without the list jumping, and every title should fit on one line (long ones end in "…").
+4. Open a comic, read a few pages, and go back. Its row should show a thin bar under the cover, and its text should still say "Page 5 of 30" (or wherever you stopped). The bar should be about as far along as the page is through the comic.
+5. Comics you haven't started and comics marked Finished should have no bar under the cover; their text should say "Not started" or "Finished".
+6. The Continue reading row at the top of the Comics section should have the big cover and the bar too.
+7. Open a folder where you haven't read anything yet. The first row should be tinted, say "Start reading", show the folder's first comic, and say "12 comics · 0 finished" (with the folder's real count). The bottom of the screen should have a START button. Tap START: the first comic should open on page 1.
+8. Go back to that folder. The first row should now say "Continue reading" with that comic and its page, and the bottom button should say CONTINUE. Tap the row itself: the same comic should open where you stopped.
+9. Read a comic in that folder to its end card (so it becomes Finished), then go back. CONTINUE should now open the next comic in the folder, and the count should say "1 finished".
+10. Open a folder that holds only other folders. If you've read something inside it, the header should show that comic and say how many folders it holds; if not, there should be no header and no button.
+11. Open a comic, tap the middle, tap ⋯, then DETAILS. A large cover (the comic's first page) should sit at the top, with the title under it. The page should not jump when it opens. Try this in the Light and Sepia themes too.
+12. Check that the Books section still looks as it did: book rows the old size, book covers unchanged, and Book Details' cover unchanged.

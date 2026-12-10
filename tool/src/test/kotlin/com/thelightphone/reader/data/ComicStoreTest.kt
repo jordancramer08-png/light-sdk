@@ -28,7 +28,7 @@ class ComicStoreTest {
 
     private fun fakeSaveCover(bytes: ByteArray, folder: File): Boolean {
         savedCovers.add(bytes)
-        File(folder, CoverSize.SMALL.fileName).writeBytes(bytes)
+        File(folder, CoverSize.COMIC_ROW.fileName).writeBytes(bytes)
         return true
     }
 
@@ -100,6 +100,48 @@ class ComicStoreTest {
         assertEquals(meta, store.cached(path))
         assertEquals(meta, store.prepared(path))
         assertEquals(1, savedCovers.size) // not read again
+    }
+
+    @Test
+    fun theRowCoverIsTheLargerJpegAndTheFirstPageCanBeReadForDetails() {
+        val path = "a.cbz"
+        addComic(path, "2.jpg" to byteArrayOf(7), "1.jpg" to byteArrayOf(5))
+        val meta = assertNotNull(store.prepared(path))
+        assertEquals("cover-row.jpg", store.coverFile(meta).name)
+        assertContentEquals(byteArrayOf(5), store.firstPageBytes(meta))
+        assertNull(store.firstPageBytes(meta.copy(pages = emptyList())))
+    }
+
+    @Test
+    fun aNewCacheVersionReadsTheComicAgainButKeepsItsPanels() {
+        val path = "a.cbz"
+        addComic(path, "1.jpg" to byteArrayOf(2))
+        val meta = assertNotNull(store.prepared(path))
+        assertEquals(2, store.panels(meta, "1.jpg")?.panels?.size)
+        // As if cached by the last version: same file, older cache version, the old small cover.
+        val folder = store.coverFile(meta).parentFile
+        val metaFile = File(folder, "meta.json")
+        metaFile.writeText(metaFile.readText().replace("\"version\":${ComicStore.COMIC_CACHE_VERSION}", "\"version\":1"))
+        File(folder, "cover-small.png").writeBytes(byteArrayOf(1))
+        assertNull(store.cached(path))
+
+        val again = assertNotNull(store.prepared(path))
+        assertEquals(2, savedCovers.size) // the cover was made again
+        assertFalse(File(folder, "cover-small.png").exists())
+        assertTrue(File(folder, "panels.json").isFile)
+        assertEquals(2, store.panels(again, "1.jpg")?.panels?.size)
+        assertEquals(listOf(2), pagesLookedAt) // not looked at again
+    }
+
+    @Test
+    fun aChangedFileLosesItsPanels() {
+        val path = "a.cbz"
+        addComic(path, "1.jpg" to byteArrayOf(2))
+        val meta = assertNotNull(store.prepared(path))
+        store.panels(meta, "1.jpg")
+        addComic(path, "1.jpg" to byteArrayOf(3), "2.jpg" to byteArrayOf(3))
+        store.prepared(path)
+        assertFalse(File(store.coverFile(meta).parentFile, "panels.json").exists())
     }
 
     @Test

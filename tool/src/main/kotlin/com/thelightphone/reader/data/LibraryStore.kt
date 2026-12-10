@@ -177,7 +177,7 @@ class LibraryStore(
             false
         }
         // Never leave one picture without the other (a half-written cover).
-        if (!saved) CoverSize.entries.forEach { File(folder, it.fileName).delete() }
+        if (!saved) BOOK_COVER_SIZES.forEach { File(folder, it.fileName).delete() }
     }
 
     /** A book we can't open is still cached, so it isn't re-parsed on every launch. */

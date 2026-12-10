@@ -162,17 +162,7 @@ private fun DetailsList(
             .fillMaxWidth()
             .padding(horizontal = 1f.gridUnitsAsDp()),
     ) {
-        if (cover is CoverPicture.Found) {
-            Image(
-                bitmap = cover.image,
-                contentDescription = null, // the title is written just below
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(COVER_HEIGHT_GRID_UNITS.gridUnitsAsDp())
-                    .padding(bottom = 1f.gridUnitsAsDp()),
-            )
-        }
+        DetailsCover(cover)
         Column(modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp())) {
             LightText(text = bookMeta.title, variant = LightTextVariant.Subheading)
             LightText(text = bookMeta.author, variant = LightTextVariant.Copy, lighten = true)
@@ -185,6 +175,24 @@ private fun DetailsList(
             if (i != rows.lastIndex) HairlineDivider()
         }
     }
+}
+
+/**
+ * The large cover at the top of Book Details and Comic Details, fitted and centered, 14 grid
+ * units tall; nothing when there is none.
+ */
+@Composable
+fun DetailsCover(cover: CoverPicture) {
+    if (cover !is CoverPicture.Found) return
+    Image(
+        bitmap = cover.image,
+        contentDescription = null, // the title is written just below
+        contentScale = ContentScale.Fit,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(COVER_HEIGHT_GRID_UNITS.gridUnitsAsDp())
+            .padding(bottom = 1f.gridUnitsAsDp()),
+    )
 }
 
 /**

@@ -57,6 +57,9 @@ sealed interface ComicEntry {
 
         /** True when the row shows "Page N of M" or "Finished" (drawn in the theme's accent). */
         val isStarted: Boolean get() = canOpen && (position != null || status == ReadingStatus.FINISHED)
+
+        /** How far in, for the bar under the cover; null when there's no bar (see [comicProgressFraction]). */
+        val progressFraction: Float? get() = comicProgressFraction(meta, position, status)
     }
 
     /** A note file (.txt) sitting beside the comics. */
@@ -104,6 +107,62 @@ fun comicProgressText(meta: ComicMeta?, position: ComicPosition?, status: Readin
     position == null -> "Not started"
     meta == null -> "Page ${position.page}"
     else -> "Page ${position.page.coerceIn(1, meta.pageCount.coerceAtLeast(1))} of ${meta.pageCount}"
+}
+
+/**
+ * How far into the comic its saved page is, 0 to 1 ("Page 12 of 30" = 0.4), for the bar under
+ * a row's cover. Null (no bar) unless the comic is partway: not started, Finished, not read
+ * yet or a bad file have none. The row's text always says the same in words.
+ */
+fun comicProgressFraction(meta: ComicMeta?, position: ComicPosition?, status: ReadingStatus): Float? {
+    if (meta == null || meta.problem || position == null || status == ReadingStatus.FINISHED) return null
+    val pages = meta.pageCount.coerceAtLeast(1)
+    return position.page.coerceIn(1, pages).toFloat() / pages
+}
+
+/**
+ * The header at the top of a comics folder (CLAUDE.md 12, "Folder header"): the comic that
+ * CONTINUE (or START, when nothing in the folder was opened yet) opens, and "12 comics · 3
+ * finished".
+ */
+data class FolderHeader(val comic: ComicEntry.Comic, val starting: Boolean, val countText: String) {
+    /** The accent label above the comic's title. */
+    val label: String get() = if (starting) "Start reading" else "Continue reading"
+
+    /** The bottom bar's button. */
+    val buttonText: String get() = if (starting) "START" else "CONTINUE"
+}
+
+/** Which comic a folder's header opens, and whether that is a start (nothing opened yet). */
+data class FolderTarget(val path: String, val starting: Boolean)
+
+/**
+ * The comic a folder's CONTINUE opens: the one opened last among the comics in [folder] or
+ * the folders under it (by the saved place's time). If that one is Finished, the comic after
+ * it in [comicsInOrder] (the folder's own comics, as shown) instead; it stays when there is
+ * none after it. Nothing opened yet: the folder's first comic, as a start. Null when there is
+ * neither.
+ */
+fun folderTarget(
+    folder: String,
+    comicsInOrder: List<String>,
+    positions: Collection<ComicPosition>,
+    statuses: Map<String, ReadingStatus>,
+    exists: (String) -> Boolean,
+): FolderTarget? {
+    val inFolder = positions.filter { comicPathOf(it.slug)?.startsWith("$folder/") == true }
+    val last = lastOpenedComicPath(inFolder, exists)
+        ?: return comicsInOrder.firstOrNull()?.let { FolderTarget(it, starting = true) }
+    if (statuses[comicSlug(last)] != ReadingStatus.FINISHED) return FolderTarget(last, starting = false)
+    val next = comicsInOrder.dropWhile { it != last }.drop(1).firstOrNull()
+    return FolderTarget(next ?: last, starting = false)
+}
+
+/** "12 comics · 3 finished" for a folder's own comics; a folder holding only folders gets [otherwise]. */
+fun folderHeaderCountText(comics: Int, finished: Int, otherwise: String): String = when (comics) {
+    0 -> otherwise
+    1 -> "1 comic · $finished finished"
+    else -> "$comics comics · $finished finished"
 }
 
 /** The comic that was opened last: the latest saved place among [positions] whose comic [exists]. */

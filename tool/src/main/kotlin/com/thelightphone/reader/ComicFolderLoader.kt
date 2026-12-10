@@ -2,8 +2,10 @@ package com.thelightphone.reader
 
 import com.thelightphone.reader.comics.ComicItemKind
 import com.thelightphone.reader.comics.comicPathOf
+import com.thelightphone.reader.comics.comicSlug
 import com.thelightphone.reader.comics.folderSummaryText
 import com.thelightphone.reader.data.ComicMeta
+import com.thelightphone.reader.data.ComicPosition
 import com.thelightphone.reader.data.ComicPositionRepository
 import com.thelightphone.reader.data.ComicStore
 import com.thelightphone.reader.data.DatabaseQueue
@@ -17,10 +19,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A comics folder (or a list's comics) as shown. [continueReading] is the comic opened last (top folder only). */
+/**
+ * A comics folder (or a list's comics) as shown. [continueReading] is the comic opened last
+ * (top folder only); [header] is a subfolder's Continue / Start header (subfolders only).
+ */
 data class ComicFolderState(
     val entries: List<ComicEntry>,
     val continueReading: ComicEntry.Comic? = null,
+    val header: FolderHeader? = null,
 )
 
 /**
@@ -59,9 +65,13 @@ class ComicFolderLoader(
             } else {
                 null
             }
+            val header = if (folder.isEmpty()) null else withContext(Dispatchers.IO) {
+                headerOf(folder, comicPaths, positions, statuses)
+            }
             fun show() = ComicFolderState(
                 comicEntries(items, metas, positions, statuses) { summaries[it].orEmpty() },
                 continueReading,
+                header,
             )
             _state.value = show()
             prepareMissing(comicPaths, metas) { _state.value = show() }
@@ -105,6 +115,19 @@ class ComicFolderLoader(
             metas[path] = meta
             onEach()
         }
+    }
+
+    /** The folder's header: the comic CONTINUE (or START) opens, read now if it wasn't, and the counts. */
+    private fun headerOf(
+        folder: String,
+        comicPaths: List<String>,
+        positions: Map<String, ComicPosition>,
+        statuses: Map<String, ReadingStatus>,
+    ): FolderHeader? {
+        val target = folderTarget(folder, comicPaths, positions.values, statuses, store::exists) ?: return null
+        val comic = comicEntry(target.path, store.prepared(target.path), positions, statuses)
+        val finished = comicPaths.count { statuses[comicSlug(it)] == ReadingStatus.FINISHED }
+        return FolderHeader(comic, target.starting, folderHeaderCountText(comicPaths.size, finished, summaryOf(folder)))
     }
 
     private fun summaryOf(path: String): String {

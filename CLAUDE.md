@@ -152,9 +152,10 @@ reader/
   data/
     LibraryStore.kt     scans shared/books/*.epub, caches parsed books (and their covers);
                         removalBytes / remove (Remove from phone), isOnPhone
-    ComicStore.kt       lists shared/comics/ folders, caches each comic's page list + small cover,
+    ComicStore.kt       lists shared/comics/ folders, caches each comic's page list + row cover,
                         and each page's panels once looked for (panels); details (Comic Details);
-                        removal / remove (a comic, note or whole folder)
+                        firstPageBytes (Comic Details' large cover); removal / remove (a comic,
+                        note or whole folder)
     FileSizes.kt        bytesUnder: a file's or a folder's bytes
     ComicMeta.kt        cached comic meta.json model (kotlinx-serialization)
     ComicPanels.kt      cached panels.json model: ComicPanels, PagePanels (panels, crop, levels),
@@ -164,7 +165,8 @@ reader/
                         BitmapRegionDecoder pieces for sharp zoom, turnLeft, and findPanels (a small
                         color copy → analysePage) (phone only)
     CoverImages.kt      CoverSize, CoverImages.save: cover bytes → cover-small.png + cover-large.png
-                        (or only the sizes asked for: saveSmall for comics)
+                        (or only the sizes asked for: saveComicRow writes a comic's cover-row.jpg),
+                        decodeLarge (Comic Details' cover, not saved)
                         (BitmapFactory with inSampleSize; phone only), sampleSize (unit-tested)
     BookMeta.kt         cached meta.json model (kotlinx-serialization)
     ReaderDatabase.kt   the one Room database (version 4) + readerDatabase() shared instance,
@@ -207,26 +209,32 @@ reader/
   ChapterTree.kt        contentsRows (Contents with headings), readerBarTitle (pure Kotlin, unit-tested)
   LibraryScreen.kt, SortFilterScreen.kt, ContentsScreen.kt, ReaderScreen.kt, ReadingSettingsScreen.kt,
   ThemeScreen.kt, ListsScreen.kt, ListNameScreen.kt, DeleteListScreen.kt, ListBooksScreen.kt,
-  AddToListScreen.kt, BookDetailsScreen.kt, SeriesScreen.kt, NoteScreen.kt, Divider.kt, RowIconButton.kt
+  AddToListScreen.kt, BookDetailsScreen.kt (also DetailsCover, shared with Comic Details), SeriesScreen.kt,
+  NoteScreen.kt, Divider.kt, RowIconButton.kt
   Removal.kt            RemovalSummary, itemRemovalQuestion / folderRemovalQuestion (pure Kotlin, unit-tested)
   RemoveScreen.kt       the "Remove from phone" confirm screen (measures, asks, removes)
   ComicFolderMenuScreen.kt  a comics folder's menu (FolderAction: Remove from phone)
   SettingRows.kt        StepperRow and OnOffRow, shared by ReadingSettingsScreen and ComicSettingsScreen
   LibraryEntryList.kt   the book / series rows list (covers, Continue reading row), shared by
                         LibraryScreen and SeriesScreen
-  BookCover.kt          CoverCache (covers read off the main thread, kept in memory) and BookCover
+  BookCover.kt          CoverCache (covers read off the main thread, kept in memory; loadBitmap for a
+                        picture made on the spot) and BookCover
                         (a row's cover, or the placeholder block with the title's first letter);
                         CachedCover (any cached cover by key), IconPlaceholder (folder / note blocks)
   UniformRow.kt         a fixed-height row (divider included) for LightLazyScrollView lists
   ComicRows.kt          LibrarySection, ComicEntry (folder / comic / note row), comicEntries,
-                        comicPagesText, comicProgressText, lastOpenedComicPath, comicDetailRows,
+                        comicPagesText, comicProgressText, comicProgressFraction (the bar under a
+                        cover), lastOpenedComicPath, FolderHeader / folderTarget /
+                        folderHeaderCountText (a folder's Continue header), comicDetailRows,
                         NextInFolder, and Comic Details' top: comicHeading, comicStoryTitle,
                         comicDateText, comicCreditRows, comicDetailsSourceText (pure Kotlin, unit-tested)
-  ComicFolderLoader.kt  loads a comics folder (or a list's comics) and reads new comics one by one
-  ComicEntryList.kt     the comics rows list (covers, Continue reading row)
+  ComicFolderLoader.kt  loads a comics folder (or a list's comics, or a subfolder's header) and reads
+                        new comics one by one
+  ComicEntryList.kt     the comics rows list (10-unit rows, large covers with a progress bar under
+                        them, the Continue reading row or a subfolder's header)
   ComicViewModel.kt     the viewer: which page and panel, pictures kept, panels looked for, zoom,
                         sharp piece (and the next one read ahead), settings, the end card, saving the place
-  ComicFolderScreen.kt  the folder screen, and openComicEntry / openComic (opening a comic, and what
+  ComicFolderScreen.kt  the folder screen (with CONTINUE / START at the bottom), and openComicEntry / openComic (opening a comic, and what
                         its Next in folder hands back)
   ComicScreen.kt (the page viewer, its gestures, overlay, end card), ComicNoteScreen.kt, ComicDetailsScreen.kt
   ComicSettingsScreen.kt  the viewer's settings, opened from ⋯ in the overlay (changes go straight to the
@@ -719,11 +727,13 @@ code as on the phone. Run with Java (`JAVA_HOME`, Android Studio's `jbr`, or PAT
 **Phone storage.** `ComicStore` reads `File(filesDir, "shared/comics")`. A comic's path is
 relative to it with "/" between parts, and its key everywhere (status, lists, saved place) is
 `"comic:" + path` (`comicSlug`), which can never clash with a book slug. Each comic is read
-once — its page list and its first page as a small cover (`CoverImages.saveSmall`, 150 × 225,
-cropped to fill) — into `<filesDir>/comic-library/<id>/` (`meta.json` = `ComicMeta`: path,
-size + modified time + `COMIC_CACHE_VERSION`, pages; `cover-small.png`). `<id>` = the first 16
-hex digits of the path's SHA-1. It's read again when the size or modified time changes or
-`COMIC_CACHE_VERSION` is bumped. A CBZ that isn't a readable zip, or has no pictures, is cached
+once — its page list and its first page as a row cover (`CoverImages.saveComicRow`, 240 × 360,
+cropped to fill, JPEG 85, about 20–40 KB) — into `<filesDir>/comic-library/<id>/` (`meta.json` =
+`ComicMeta`: path, size + modified time + `COMIC_CACHE_VERSION`, pages; `cover-row.jpg`). `<id>`
+= the first 16 hex digits of the path's SHA-1. It's read again when the size or modified time
+changes or `COMIC_CACHE_VERSION` is bumped (now 2: the larger row cover replaced the old
+150 × 225 `cover-small.png`). When only the version moved on (same file), the comic's
+`panels.json` is kept, so its pages aren't looked at again; a changed file loses it. A CBZ that isn't a readable zip, or has no pictures, is cached
 as a problem ("Can't open", not tappable). Cache folders whose comic is gone are deleted once
 per launch (`removeOrphans`). Preparing and the orphan sweep share one lock across every
 `ComicStore`. Pages (`comicPages`): entries ending .jpg .jpeg .png .gif .webp .bmp, not in
@@ -733,10 +743,18 @@ folders included). Zips whose names aren't UTF-8 are opened as code page 437.
 **Comics section** (the Library's COMICS). A folder browser mirroring `shared/comics/`:
 subfolders first, then comics and note files mixed, all by file name in natural order, so
 numbered names keep reading order (`folderItems`; other files, hidden files and `__MACOSX`
-are left out). Rows are the Library's 7-unit `UniformRow`s in a `LightLazyScrollView`:
+are left out). Rows are 10-unit `UniformRow`s (`COMIC_ROW_GRID_UNITS`, about two and a half
+on screen; the book rows stay 7) in a `LightLazyScrollView`, each with a 5.6 × 8.4 grid-unit
+block or cover at the left (the Marvel study's gap #17) and, under the cover, a 0.4-unit gap
+and a 0.5-unit space for the progress bar:
+- **Progress bar** (gap #18): a comic partway (a saved place, not Finished, not a bad file;
+  `comicProgressFraction` = saved page ÷ pages) gets the SDK's `LightProgressBar` (theme text
+  color) under its cover, in comic rows, the Continue reading row and the folder header. Not
+  started, Finished, or not read yet: no bar, the space stays empty. The bar never stands
+  alone: the row's text always says "Page 12 of 30", "Not started" or "Finished".
 - Folder: a tinted block with an arrow, the cleaned name, "3 folders · 12 comics" (lighter)
   → ComicFolderScreen (back, the folder's name, ⋯ (`ELLIPSES`) for the folder's menu, the
-  same list, no bottom bar). The menu (`ComicFolderMenuScreen`) has one row, "Remove from
+  folder header, the same list, and CONTINUE or START at the bottom). The menu (`ComicFolderMenuScreen`) has one row, "Remove from
   phone": `RemoveScreen` asks "Remove 12 comics and 1 note (1.4 GB)?", then deletes every
   comic and note in the folder and its subfolders, each comic's details file and cache
   folder, then the folders left empty (deepest first, then its parents while empty; never
@@ -752,9 +770,21 @@ are left out). Rows are the Library's 7-unit `UniformRow`s in a `LightLazyScroll
   reading-order number with its separator ("00001. ", "00102a. ", "01 - ", "7) ", "12_");
   a number with no separator ("2000 AD", "1984") stays; so does a name that is only a number.
 - The top of the section starts with the Continue reading row (accent tint, "Continue
-  reading", title, progress): the comic with the latest `comic_position.updatedAt` still on
-  the phone (`lastOpenedComicPath`). Empty: "No comics on this device yet."; an empty
-  subfolder: "This folder is empty."
+  reading", title, progress, its cover and bar): the comic with the latest
+  `comic_position.updatedAt` still on the phone (`lastOpenedComicPath`). Empty: "No comics on
+  this device yet."; an empty subfolder: "This folder is empty."
+- **Folder header** (gap #19; ComicFolderScreen only, not the top of the section, which has
+  the Continue reading row): the first row, tinted like Continue reading, opens the folder's
+  comic to read (`folderTarget`): the comic opened last (latest saved place) among the comics
+  in this folder or the folders under it, still on the phone; if that one is Finished, the
+  comic after it in this folder's own list (it stays when there's none after it); nothing
+  opened yet: the folder's first comic. It shows that comic's cover and bar, "Continue
+  reading" or "Start reading" (accent), its title, its progress, and "12 comics · 3 finished"
+  (the folder's own comics; a folder holding only folders says "3 folders"), lighter.
+  The bottom bar holds one button, CONTINUE (or START when nothing was opened), always in
+  reach while the list scrolls; it opens the same comic (left out while it can't open). No
+  header (and no button) when there's no comic to open. Worked out with the rows on every
+  load, so it follows the reading.
 - Top bar: lists icon (ListsScreen, first row "All comics"), "Comics" or the list's name,
   and a pencil when a list is shown (→ ListBooksScreen, each comic with its folder). A list
   in the Comics section shows only its comics, in list order; in the Books section only its
@@ -1187,7 +1217,11 @@ value comes from the first of these that has it (`comicDetails` / `combineDetail
 4. **The pages counted** in the CBZ: the page count only.
 
 Read when Comic Details opens (`ComicStore.details`, off the main thread; not cached, so a
-new details file shows at once). **Comic Details** (top bar back, "Details"): the heading
+new details file shows at once). **Comic Details** (top bar back, "Details"): the large cover
+(gap #20; the comic's first page decoded when the screen opens, `ComicStore.firstPageBytes` →
+`CoverImages.decodeLarge`, fitted in 480 × 720, kept in `CoverCache` but never saved; read
+before the page shows, so nothing jumps; drawn by `DetailsCover` exactly as Book Details', 14
+grid units tall, left out when the page can't be read), then the heading
 (Subheading) "Action Comics #1" (series, " Vol. N", " #issue"; the story title if there's no
 series; else the cleaned file name), the story title, "June 1938" (lighter), then Writer,
 Artist / Artists and Publisher rows, the summary, "Notes" (lighter) with each note, and "From

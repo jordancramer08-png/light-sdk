@@ -25,11 +25,12 @@ import java.security.MessageDigest
  * The comics on the phone (CLAUDE.md 12).
  *
  * CBZs and note files sit in `<filesDir>/shared/comics/`, in the same folders as on the PC.
- * Each comic is read once — its page list, and its first page as a small cover — and cached
- * in `<filesDir>/comic-library/<id>/` (`meta.json`, `cover-small.png`); `<id>` comes from the
+ * Each comic is read once — its page list, and its first page as a row cover — and cached
+ * in `<filesDir>/comic-library/<id>/` (`meta.json`, `cover-row.jpg`); `<id>` comes from the
  * comic's path. A page's panels are looked for the first time they're asked for and kept in
  * the same folder (`panels.json`). A comic is read again when its size or modified time changes, or when
- * [COMIC_CACHE_VERSION] is bumped. [removeOrphans] deletes cache folders whose comic is gone.
+ * [COMIC_CACHE_VERSION] is bumped (then the panels already found are kept: they don't depend
+ * on it). [removeOrphans] deletes cache folders whose comic is gone.
  *
  * Everything here reads files, so call it from `Dispatchers.IO`. Preparing and clearing
  * orphans share one lock across every ComicStore (each screen has its own), so only one
@@ -38,8 +39,8 @@ import java.security.MessageDigest
 class ComicStore(
     private val comicsDir: File,
     private val cacheDir: File,
-    /** Writes the small cover PNG into a folder; false if the bytes aren't a readable picture. */
-    private val saveCover: (ByteArray, File) -> Boolean = CoverImages::saveSmall,
+    /** Writes the row cover into a folder; false if the bytes aren't a readable picture. */
+    private val saveCover: (ByteArray, File) -> Boolean = CoverImages::saveComicRow,
     /** Finds a page's panels from its bytes; null if they aren't a readable picture. */
     private val findPanels: (ByteArray) -> PagePanels? = ComicPageImages::findPanels,
 ) {
@@ -83,8 +84,17 @@ class ComicStore(
     /** The comic's details, reading the CBZ first if they aren't cached. Null when the file is gone. */
     fun prepared(path: String): ComicMeta? = synchronized(LOCK) { cached(path) ?: prepare(path) }
 
-    /** Where the comic's small cover is kept. Missing when it has none. Only a path: nothing is read. */
-    fun coverFile(meta: ComicMeta): File = File(cacheFolder(meta.path), CoverSize.SMALL.fileName)
+    /** Where the comic's row cover is kept. Missing when it has none. Only a path: nothing is read. */
+    fun coverFile(meta: ComicMeta): File = File(cacheFolder(meta.path), CoverSize.COMIC_ROW.fileName)
+
+    /**
+     * The comic's first page as bytes, for Comic Details' large cover (decoded there, never
+     * saved). Null when the comic has no pages or the page can't be read.
+     */
+    fun firstPageBytes(meta: ComicMeta): ByteArray? {
+        val first = meta.pages.firstOrNull() ?: return null
+        return orNull { readComicEntry(fileOf(meta.path), first) }
+    }
 
     /** A note file's text. */
     fun noteText(path: String): String = decodeNoteText(fileOf(path).readBytes())
@@ -222,7 +232,7 @@ class ComicStore(
         if (!file.isFile) return null
         val stamp = stampOf(file)
         val folder = cacheFolder(path)
-        folder.deleteRecursively()
+        clearCacheFolder(folder, keepPanels = onlyVersionChanged(readMeta(folder), path, stamp))
         folder.mkdirs()
         val pages = try {
             readComicPages(file)
@@ -235,6 +245,22 @@ class ComicStore(
         return meta
     }
 
+    /**
+     * True when the cached comic is this very file and only [COMIC_CACHE_VERSION] moved on: its
+     * panels (in page pixels, keyed by page name, with their own version) still fit.
+     */
+    private fun onlyVersionChanged(old: ComicMeta?, path: String, stamp: ComicStamp): Boolean =
+        old != null && old.path == path && old.source.size == stamp.size && old.source.modified == stamp.modified
+
+    /** Empties a comic's cache folder, all but panels.json when [keepPanels]. */
+    private fun clearCacheFolder(folder: File, keepPanels: Boolean) {
+        if (!keepPanels) {
+            folder.deleteRecursively()
+            return
+        }
+        folder.listFiles().orEmpty().filter { it.name != PANELS_FILE }.forEach { it.deleteRecursively() }
+    }
+
     /** A first page that can't be read (or is too big to decode) just leaves the comic without a cover. */
     private fun saveCoverQuietly(file: File, firstPage: String, folder: File) {
         val saved = try {
@@ -245,7 +271,7 @@ class ComicStore(
         } catch (e: OutOfMemoryError) {
             false
         }
-        if (!saved) File(folder, CoverSize.SMALL.fileName).delete()
+        if (!saved) File(folder, CoverSize.COMIC_ROW.fileName).delete()
     }
 
     /** Adds one page to panels.json, unless the comic changed (or its cache went) meanwhile. */
@@ -325,8 +351,11 @@ class ComicStore(
         private const val PANELS_FILE = "panels.json"
         private val LOCK = Any()
 
-        /** Bump when what's cached per comic changes, so every comic is read again. */
-        const val COMIC_CACHE_VERSION = 1
+        /**
+         * Bump when what's cached per comic changes, so every comic is read again.
+         * 2: the row cover is larger (cover-row.jpg, 240 × 360, replacing cover-small.png).
+         */
+        const val COMIC_CACHE_VERSION = 2
 
         /** A short name for a comic's cache folder, the same every time for the same path. */
         fun cacheId(path: String): String =

@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.viewModelScope
 import com.thelightphone.reader.comics.CleanUp
+import com.thelightphone.reader.comics.ComicFolderItem
 import com.thelightphone.reader.comics.ComicItemKind
 import com.thelightphone.reader.comics.ComicReadingMode
 import com.thelightphone.reader.comics.ComicViewSettings
@@ -27,14 +28,12 @@ import com.thelightphone.reader.comics.PHONE_SCREEN_HEIGHT
 import com.thelightphone.reader.comics.PHONE_SCREEN_WIDTH
 import com.thelightphone.reader.comics.PlannedPanel
 import com.thelightphone.reader.comics.planViews
-import com.thelightphone.reader.comics.PanelTransition
 import com.thelightphone.reader.comics.PixelRect
 import com.thelightphone.reader.comics.WHOLE_PAGE
 import com.thelightphone.reader.comics.comicSlug
 import com.thelightphone.reader.comics.cropWithinPage
 import com.thelightphone.reader.comics.enteringStep
 import com.thelightphone.reader.comics.firstViewStep
-import com.thelightphone.reader.comics.itemsAfter
 import com.thelightphone.reader.comics.movedBy
 import com.thelightphone.reader.comics.nextPanelSpot
 import com.thelightphone.reader.comics.openingPageIndex
@@ -146,10 +145,12 @@ data class ComicViewState(
     val sliderPage: Int? = null,
     /** The reader went on past the last page: the end card ("Finished", Next in folder). */
     val ended: Boolean = false,
-    /** What "Next in folder" opens; null when there's nothing after this comic (or not looked for yet). */
+    /** What "Next in folder" and the overlay's next button open; null when there's nothing after this comic (or not looked for yet). */
     val next: NextInFolder? = null,
-    /** True once [next] has been looked for. */
-    val nextKnown: Boolean = false,
+    /** What the overlay's previous button opens; null when there's nothing before this comic (or not looked for yet). */
+    val previous: NextInFolder? = null,
+    /** True once [next] and [previous] have been looked for. */
+    val neighboursKnown: Boolean = false,
     /** The page shown's levels, for Clean up scans; null until it's been looked at (or if it couldn't be). */
     val levels: PageLevels? = null,
     /** Clean up scans for this comic's folder. */
@@ -242,7 +243,7 @@ class ComicViewModel(
     private var sharpJob: Job? = null
     private var panelJob: Job? = null
     private var sliderJob: Job? = null
-    private var nextJob: Job? = null
+    private var neighboursJob: Job? = null
 
     /** Panels mode: the sharp picture of where the next tap lands, read ahead (main thread only). */
     private var aheadSharp: SharpArea? = null
@@ -330,11 +331,12 @@ class ComicViewModel(
         }
     }
 
-    /** A long press, or a middle tap: the overlay. */
+    /** A long press, or a middle tap: the overlay. Its previous / next comic buttons are looked for the first time. */
     fun showOverlay() {
         val current = _state.value
         if (!current.isReady || current.ended) return
         _state.update { it.copy(overlayShown = true) }
+        findNeighbours()
     }
 
     fun hideOverlay() {
@@ -385,8 +387,8 @@ class ComicViewModel(
         setZoom(geometry.panBy(zoomed, dx, dy))
     }
 
-    /** From the overlay's Full page / Panels bar. Remembered for the series. */
-    fun setMode(mode: ComicReadingMode) = changeMode(mode)
+    /** From the overlay's mode button: Full page ↔ Panels (into Panels, the page's first view). Remembered for the series. */
+    fun switchMode() = changeMode(otherMode(_state.value.mode))
 
     /**
      * Switches mode. Into Panels it opens on the step [pick] chooses from the page's steps once
@@ -430,8 +432,6 @@ class ComicViewModel(
     }
 
     fun setPanelMargin(margin: PanelMargin) = changeSettings(_state.value.settings.copy(margin = margin), marginPicked = true)
-
-    fun setPanelTransition(transition: PanelTransition) = changeSettings(_state.value.settings.copy(transition = transition))
 
     fun setRotateSpreads(rotate: Boolean) = changeSettings(_state.value.settings.copy(rotateSpreads = rotate))
 
@@ -801,7 +801,7 @@ class ComicViewModel(
         }
         if (panels && index in analyses) enterPanels(animated = false) else savePosition()
         if (movedByReader && index == pageCount - 1) DatabaseQueue.write { statusRepository.markFinished(slug) }
-        if (index == pageCount - 1) findNextInFolder()
+        if (index == pageCount - 1) findNeighbours()
         viewModelScope.launch(decodeDispatcher) { closeRegionsExcept(setOf(index, index + 1)) }
         dropAnalysesExcept(setOf(index - 1, index, index + 1, index + 2 * direction))
         loadPictures(index)
@@ -903,40 +903,41 @@ class ComicViewModel(
     private fun showEnd() {
         DatabaseQueue.write { statusRepository.markFinished(slug) }
         _state.update { it.copy(ended = true, overlayShown = false) }
-        findNextInFolder()
+        findNeighbours()
         if (_state.value.settings.autoAdvance) advanceIfAsked()
     }
 
     /** Auto-advance: once the next thing in the folder is known, a comic is handed to the screen to open. */
     private fun advanceIfAsked() {
         viewModelScope.launch {
-            nextJob?.join()
+            neighboursJob?.join()
             val next = _state.value.next
             if (_state.value.ended && next is NextInFolder.Comic) _state.update { it.copy(advanceTo = next) }
         }
     }
 
-    /** Looks (once) for the next comic or note in this comic's folder, in the order the folder shows. */
-    private fun findNextInFolder() {
-        if (nextJob != null) return
-        nextJob = viewModelScope.launch {
-            val next = withContext(Dispatchers.IO) { nextInFolder() }
-            _state.update { it.copy(next = next, nextKnown = true) }
+    /** Looks (once) for the comic or note before and after this one in its folder, in the order the folder shows. */
+    private fun findNeighbours() {
+        if (neighboursJob != null) return
+        neighboursJob = viewModelScope.launch {
+            val (previous, next) = withContext(Dispatchers.IO) { neighbours() }
+            _state.update { it.copy(previous = previous, next = next, neighboursKnown = true) }
         }
     }
 
-    /** On Dispatchers.IO: the first note, or comic that can be opened, after this one. A comic not read yet is read now. */
-    private fun nextInFolder(): NextInFolder? {
+    /** On Dispatchers.IO: the nearest note, or comic that can be opened, before and after this one. A comic not read yet is read now. */
+    private fun neighbours(): Pair<NextInFolder?, NextInFolder?> {
         val items = comicStore.list(parentPath(meta.path))
-        for (item in itemsAfter(items, meta.path)) {
+        val open = { item: ComicFolderItem ->
             when (item.kind) {
-                ComicItemKind.NOTE -> return NextInFolder.Note(item.path, item.title)
-                ComicItemKind.COMIC ->
-                    comicStore.prepared(item.path)?.takeIf { it.canOpen }?.let { return NextInFolder.Comic(it, item.title) }
-                ComicItemKind.FOLDER -> Unit
+                ComicItemKind.NOTE -> NextInFolder.Note(item.path, item.title)
+                ComicItemKind.COMIC -> comicStore.prepared(item.path)?.takeIf { it.canOpen }?.let { NextInFolder.Comic(it, item.title) }
+                ComicItemKind.FOLDER -> null
             }
         }
-        return null
+        val next = neighbourInFolder(items, meta.path, forward = true, open)
+        val previous = neighbourInFolder(items, meta.path, forward = false, open)
+        return previous to next
     }
 
     // --- zoom ------------------------------------------------------------------------

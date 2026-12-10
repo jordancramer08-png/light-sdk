@@ -20,16 +20,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -45,8 +42,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.thelightphone.reader.comics.ComicReadingMode
@@ -73,8 +69,8 @@ import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightBottomBar
+import com.thelightphone.sdk.ui.LightIcon
 import com.thelightphone.sdk.ui.LightIcons
-import com.thelightphone.sdk.ui.LightScrollView
 import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightThemeTokens
@@ -92,9 +88,9 @@ private val PAGE_MESSAGE_COLOR = Color(0xFF9E9E9E)
 /**
  * The comic viewer (CLAUDE.md 12): one page at a time on a black screen, no bars. Three
  * full-height columns: tap the right quarter (or swipe left) to go on, the left quarter (or swipe
- * right) to go back, the middle for the overlay (back, title, page number, slider, FULL PAGE /
- * PANELS, the mode's settings, Crop margins, Clean up scans, ADD TO LIST, DETAILS); a long press
- * shows the overlay too. A double-tap switches Full page ↔ Panels with a short message, into the
+ * right) to go back, the middle for the overlay (a top bar with back, the title, the mode button
+ * and ⋯ for the settings screen; a bottom panel with the slider, previous comic, "12 / 30" and
+ * next comic); a long press shows the overlay too. A double-tap switches Full page ↔ Panels with a short message, into the
  * view under the finger. Full page: the page fitted (a spread as tall as the screen, or turned),
  * pinch to zoom, drag to move. Panels: zoomed onto one view at a time, the rest of the page
  * black (Hide rest of page), the whole page before or after the views as a step of its own
@@ -147,57 +143,87 @@ class ComicScreen(
     }
 
     /**
-     * The top panel and the bottom bar. The panel is only as tall as it needs to be, but never
-     * reaches the bottom bar: when it would, its settings scroll. The space between the two
-     * takes nothing itself, so a tap there reaches the page (which hides the overlay).
+     * The overlay floats over the page: a slim top bar (back, the title, the mode button, ⋯ for
+     * the settings) and a bottom panel (the page slider; previous comic, "12 / 30", next comic).
+     * The space between the two takes nothing itself, so a tap there reaches the page (which
+     * hides the overlay).
      */
     @Composable
     private fun Overlay(state: ComicViewState) {
-        val colors = LightThemeTokens.colors
         Column(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            TopPanel(state, Modifier.weight(1f, fill = false))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.background)
-                    .pointerInput(Unit) { detectTapGestures { } },
-            ) {
-                LightBottomBar(
-                    items = listOf(
-                        LightBarButton.Text(text = "ADD TO LIST", onClick = ::openAddToList),
-                        LightBarButton.Text(text = "DETAILS", onClick = ::openDetails),
-                    ),
-                )
-            }
+            OverlayTopBar(state)
+            OverlayBottomPanel(state)
         }
     }
 
-    /** Back and title, page number, slider and FULL PAGE / PANELS stay put; the settings below scroll. */
+    /**
+     * Back, the comic's title, the mode button and ⋯. The SDK's top bar has room for one button
+     * on the right, so this one is built from the same pieces: its height, padding and icon size.
+     * The mode button names the mode in use (PANELS or FULL PAGE) in words; tapping it switches.
+     */
     @Composable
-    private fun TopPanel(state: ComicViewState, modifier: Modifier) {
-        val colors = LightThemeTokens.colors
-        Column(
-            modifier = modifier
+    private fun OverlayTopBar(state: ComicViewState) {
+        Row(
+            modifier = Modifier
                 .fillMaxWidth()
-                .background(colors.background)
-                // Taps on the overlay stay on it instead of reaching the page.
-                .pointerInput(Unit) { detectTapGestures { } },
+                .height(TOP_BAR_GRID_UNITS.gridUnitsAsDp())
+                .background(LightThemeTokens.colors.background)
+                // Taps on the bar stay on it instead of reaching the page.
+                .pointerInput(Unit) { detectTapGestures { } }
+                .padding(horizontal = 1f.gridUnitsAsDp()),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            LightTopBar(
-                leftButton = LightBarButton.LightIcon(icon = LightIcons.BACK, onClick = { goBack() }),
-                center = LightTopBarCenter.Text(title),
+            LightIcon(
+                icon = LightIcons.BACK,
+                size = BAR_ICON_GRID_UNITS,
+                modifier = Modifier.lightClickable { goBack() },
             )
             LightText(
-                text = "Page ${state.shownPageNumber + 1} of ${viewModel.pageCount}",
-                variant = LightTextVariant.Detail,
-                align = TextAlign.Center,
+                text = title,
+                variant = LightTextVariant.Fine,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 0.5f.gridUnitsAsDp()),
+                    .weight(1f)
+                    .padding(horizontal = 1f.gridUnitsAsDp()),
             )
+            LightText(
+                text = modeButtonLabel(state.mode),
+                variant = LightTextVariant.Fine,
+                maxLines = 1,
+                modifier = Modifier
+                    .lightClickable(onClick = viewModel::switchMode)
+                    .padding(horizontal = 0.75f.gridUnitsAsDp(), vertical = 0.75f.gridUnitsAsDp()),
+            )
+            LightIcon(
+                icon = LightIcons.ELLIPSES,
+                size = BAR_ICON_GRID_UNITS,
+                modifier = Modifier
+                    .padding(start = 0.5f.gridUnitsAsDp())
+                    .lightClickable(onClick = ::openSettings),
+            )
+        }
+    }
+
+    /**
+     * The page slider (not drawn for a one-page comic), then the previous comic button, "12 / 30"
+     * and the next comic button. A button is left out while there's nothing that way (or it's
+     * still being looked for), so its absence says so, never a lighter tone alone. They open the
+     * comic or note before or after this one in its folder, in this one's place.
+     */
+    @Composable
+    private fun OverlayBottomPanel(state: ComicViewState) {
+        val colors = LightThemeTokens.colors
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.background)
+                // Taps on the panel stay on it instead of reaching the page.
+                .pointerInput(Unit) { detectTapGestures { } },
+        ) {
             if (viewModel.pageCount > 1) {
                 LightTouchableProgressBar(
                     colors = colors,
@@ -205,154 +231,19 @@ class ComicScreen(
                     onValueChange = viewModel::jumpToFraction,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 1.5f.gridUnitsAsDp()),
+                        .padding(horizontal = 1.5f.gridUnitsAsDp())
+                        .padding(top = 1f.gridUnitsAsDp()),
                 )
             }
-            ModeBar(current = state.mode, onSelect = viewModel::setMode)
-            HairlineDivider()
-            SettingsScroll(state, Modifier.weight(1f, fill = false))
-        }
-    }
-
-    /**
-     * The mode's settings in a scroll view. A scroll view fills all the height it is given, so
-     * it is held to its rows' own height (measured once they're laid out): when they all fit,
-     * the overlay ends right under them.
-     */
-    @Composable
-    private fun SettingsScroll(state: ComicViewState, modifier: Modifier) {
-        val density = LocalDensity.current
-        var rowsHeight by remember { mutableStateOf<Dp?>(null) }
-        val heightLimit = rowsHeight?.let { Modifier.heightIn(max = it) } ?: Modifier
-        LightScrollView(modifier = modifier.fillMaxWidth().then(heightLimit)) {
-            Column(modifier = Modifier.fillMaxWidth().onSizeChanged { rowsHeight = with(density) { it.height.toDp() } }) {
-                ModeSettings(state)
-            }
-        }
-    }
-
-    /**
-     * "This page" first (in Panels its panels on or off; whether it's a spread), then the
-     * series' own settings (the mode's: panel margin in Panels, Rotate spreads in Full page;
-     * then Reading direction and Spreads), then those for every comic (Panel transition, Crop
-     * margins, Auto-advance) and Clean up scans (per folder).
-     */
-    @Composable
-    private fun ModeSettings(state: ComicViewState) {
-        val settings = state.settings
-        SectionLabel("This page")
-        if (state.mode == ComicReadingMode.PANELS) {
-            OnOffRow(
-                label = "Panels on this page",
-                isOn = !viewModel.pageShownWhole(state),
-                onClick = viewModel::togglePageWhole,
-            )
-            HairlineDivider()
-        }
-        OnOffRow(
-            label = "Two-page spread",
-            isOn = state.pageIsSpread,
-            onClick = viewModel::togglePageSpread,
-        )
-        HairlineDivider()
-        SectionLabel("This series")
-        if (state.mode == ComicReadingMode.PANELS) {
-            StepperRow(
-                label = "Panel margin",
-                value = settings.margin.label,
-                onPrevious = settings.margin.previous?.let { { viewModel.setPanelMargin(it) } },
-                onNext = settings.margin.next?.let { { viewModel.setPanelMargin(it) } },
-                previousSymbol = "‹",
-                nextSymbol = "›",
-            )
-        } else {
-            OnOffRow(
-                label = "Rotate spreads",
-                isOn = settings.rotateSpreads,
-                onClick = { viewModel.setRotateSpreads(!settings.rotateSpreads) },
+            LightBottomBar(
+                items = listOf(
+                    state.previous?.let { LightBarButton.LightIcon(icon = LightIcons.REWIND, onClick = { goBack(it) }) },
+                    LightBarButton.Text(text = pageOfText(state.shownPageNumber, viewModel.pageCount), onClick = null),
+                    state.next?.let { LightBarButton.LightIcon(icon = LightIcons.FAST_FORWARD, onClick = { goBack(it) }) },
+                ),
+                topPadding = 0.5f.gridUnitsAsDp(),
             )
         }
-        HairlineDivider()
-        StepperRow(
-            label = "Direction",
-            value = settings.direction.label,
-            onPrevious = settings.direction.previous?.let { { viewModel.setDirection(it) } },
-            onNext = settings.direction.next?.let { { viewModel.setDirection(it) } },
-            previousSymbol = "‹",
-            nextSymbol = "›",
-        )
-        HairlineDivider()
-        StepperRow(
-            label = "Spreads",
-            value = settings.spreads.label,
-            onPrevious = settings.spreads.previous?.let { { viewModel.setSpreads(it) } },
-            onNext = settings.spreads.next?.let { { viewModel.setSpreads(it) } },
-            previousSymbol = "‹",
-            nextSymbol = "›",
-        )
-        HairlineDivider()
-        if (state.cleanedOnPc) {
-            // Cleaned up when it was sent: the stepper would change nothing, so it says so instead.
-            StepperRow(label = "Clean up scans", value = "Done on PC", onPrevious = null, onNext = null, previousSymbol = "", nextSymbol = "")
-        } else {
-            StepperRow(
-                label = "Clean up scans",
-                value = state.cleanUp.label,
-                onPrevious = state.cleanUp.previous?.let { { viewModel.setCleanUp(it) } },
-                onNext = state.cleanUp.next?.let { { viewModel.setCleanUp(it) } },
-                previousSymbol = "‹",
-                nextSymbol = "›",
-            )
-        }
-        HairlineDivider()
-        SectionLabel("All comics")
-        if (state.mode == ComicReadingMode.PANELS) {
-            StepperRow(
-                label = "Panel transition",
-                value = settings.transition.label,
-                onPrevious = settings.transition.previous?.let { { viewModel.setPanelTransition(it) } },
-                onNext = settings.transition.next?.let { { viewModel.setPanelTransition(it) } },
-                previousSymbol = "‹",
-                nextSymbol = "›",
-            )
-            HairlineDivider()
-            OnOffRow(
-                label = "Group small panels",
-                isOn = settings.groupSmallPanels,
-                onClick = { viewModel.setGroupSmallPanels(!settings.groupSmallPanels) },
-            )
-            HairlineDivider()
-            OnOffRow(
-                label = "Hide rest of page",
-                isOn = settings.hideRestOfPage,
-                onClick = { viewModel.setHideRestOfPage(!settings.hideRestOfPage) },
-            )
-            HairlineDivider()
-            OnOffRow(
-                label = "Show whole page first",
-                isOn = settings.wholePageFirst,
-                onClick = { viewModel.setWholePageFirst(!settings.wholePageFirst) },
-            )
-            HairlineDivider()
-            OnOffRow(
-                label = "Show whole page last",
-                isOn = settings.wholePageLast,
-                onClick = { viewModel.setWholePageLast(!settings.wholePageLast) },
-            )
-            HairlineDivider()
-        }
-        OnOffRow(
-            label = "Crop margins",
-            isOn = settings.cropMargins,
-            onClick = { viewModel.setCropMargins(!settings.cropMargins) },
-        )
-        HairlineDivider()
-        OnOffRow(
-            label = "Auto-advance",
-            isOn = settings.autoAdvance,
-            onClick = { viewModel.setAutoAdvance(!settings.autoAdvance) },
-        )
-        HairlineDivider()
     }
 
     /**
@@ -402,71 +293,26 @@ class ComicScreen(
         }
     }
 
-    private fun openAddToList() {
-        viewModel.hideOverlay()
-        navigateTo(screenFactory = { AddToListScreen(it, slug) })
-    }
-
-    private fun openDetails() {
+    /** ⋯: the comic's settings, with ADD TO LIST and DETAILS. Removed from there, the comic closes too. */
+    private fun openSettings() {
         viewModel.hideOverlay()
         navigateTo(
-            screenFactory = { ComicDetailsScreen(it, meta, title) },
+            screenFactory = { ComicSettingsScreen(it, viewModel, meta, title) },
             resultCallback = { removed -> if (removed) goBack() }, // the comic is gone: back to where it was opened
         )
     }
 }
 
-/**
- * FULL PAGE and PANELS under the slider. The one in use is underlined (as the Library's
- * BOOKS / COMICS bar), so it reads without color; tapping the other switches to it.
- */
-@Composable
-private fun ModeBar(current: ComicReadingMode, onSelect: (ComicReadingMode) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(MODE_BAR_GRID_UNITS.gridUnitsAsDp()),
-    ) {
-        for (mode in ComicReadingMode.entries) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxSize()
-                    .lightClickable { onSelect(mode) },
-                contentAlignment = Alignment.Center,
-            ) {
-                LightText(text = modeLabel(mode), variant = LightTextVariant.Button, underline = mode == current)
-            }
-        }
-    }
-}
-
-private fun modeLabel(mode: ComicReadingMode): String = when (mode) {
-    ComicReadingMode.FULL_PAGE -> "FULL PAGE"
-    ComicReadingMode.PANELS -> "PANELS"
-}
-
-private const val MODE_BAR_GRID_UNITS = 4f
-
-/** A small, lighter heading over a group of the overlay's settings ("This page", "This series", "All comics"). */
-@Composable
-private fun SectionLabel(text: String) {
-    LightText(
-        text = text,
-        variant = LightTextVariant.Detail,
-        lighten = true,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 1f.gridUnitsAsDp(), top = 0.75f.gridUnitsAsDp(), bottom = 0.25f.gridUnitsAsDp()),
-    )
-}
+/** The overlay's top bar is as tall as the SDK's, its icons the size of the SDK's bar icons. */
+private const val TOP_BAR_GRID_UNITS = 3f
+private const val BAR_ICON_GRID_UNITS = 2f
 
 /** "Next in folder" and its title, "Last in this folder.", or "Preparing…" while it's looked for. */
 @Composable
 private fun NextInFolderText(state: ComicViewState) {
     val next = state.next
     when {
-        !state.nextKnown -> LightText(text = "Preparing…", variant = LightTextVariant.Detail, lighten = true)
+        !state.neighboursKnown -> LightText(text = "Preparing…", variant = LightTextVariant.Detail, lighten = true)
         next == null -> LightText(text = "Last in this folder.", variant = LightTextVariant.Detail, lighten = true)
         else -> {
             LightText(text = "Next in folder", variant = LightTextVariant.Detail, lighten = true)

@@ -211,7 +211,7 @@ reader/
   Removal.kt            RemovalSummary, itemRemovalQuestion / folderRemovalQuestion (pure Kotlin, unit-tested)
   RemoveScreen.kt       the "Remove from phone" confirm screen (measures, asks, removes)
   ComicFolderMenuScreen.kt  a comics folder's menu (FolderAction: Remove from phone)
-  SettingRows.kt        StepperRow and OnOffRow, shared by ReadingSettingsScreen and the comic overlay
+  SettingRows.kt        StepperRow and OnOffRow, shared by ReadingSettingsScreen and ComicSettingsScreen
   LibraryEntryList.kt   the book / series rows list (covers, Continue reading row), shared by
                         LibraryScreen and SeriesScreen
   BookCover.kt          CoverCache (covers read off the main thread, kept in memory) and BookCover
@@ -229,6 +229,10 @@ reader/
   ComicFolderScreen.kt  the folder screen, and openComicEntry / openComic (opening a comic, and what
                         its Next in folder hands back)
   ComicScreen.kt (the page viewer, its gestures, overlay, end card), ComicNoteScreen.kt, ComicDetailsScreen.kt
+  ComicSettingsScreen.kt  the viewer's settings, opened from ⋯ in the overlay (changes go straight to the
+                        open comic's ComicViewModel), with ADD TO LIST and DETAILS
+  ComicOverlay.kt       the overlay's words and neighbours: pageOfText ("12 / 30"), modeButtonLabel,
+                        otherMode, itemsBefore, neighbourInFolder (pure Kotlin, unit-tested)
   ScreenMessage.kt      the short message near the bottom ("Panels on"), shown through the SDK's LightModalManager
 tool/schemas/           Room's saved schema for each database version (checked in)
 ```
@@ -709,7 +713,7 @@ code as on the phone. Run with Java (`JAVA_HOME`, Android Studio's `jbr`, or PAT
   (`ComicPanelsSidecar`, kept in memory) when its `version` is 1 and `fileSize` matches the CBZ;
   then `panels` answers from it and never looks itself (a page left out = shown whole). A file
   that doesn't fit is ignored and the phone looks as before. Panels are ordered for the
-  series' direction when shown (`orderPanels`). Cleaned on the PC: the overlay's Clean up
+  series' direction when shown (`orderPanels`). Cleaned on the PC: Comic Settings' Clean up
   scans row reads "Done on PC". Remove from phone deletes the panels file too.
 
 **Phone storage.** `ComicStore` reads `File(filesDir, "shared/comics")`. A comic's path is
@@ -759,8 +763,8 @@ are left out). Rows are the Library's 7-unit `UniformRow`s in a `LightLazyScroll
   it's hidden.
 
 **ComicScreen** — the viewer. Black background, no bars. Two reading modes, **Panels
-(default)** and **Full page** (`ComicReadingMode`), switched by the FULL PAGE / PANELS bar in
-the overlay (the one in use underlined, as the Library's section bar) or by a double-tap
+(default)** and **Full page** (`ComicReadingMode`), switched by the mode button in the
+overlay's top bar (it reads PANELS or FULL PAGE, the mode in use) or by a double-tap
 (below); remembered per series (Series reading, below), the last one used also in
 `lightContext.dataStore` key `comic_reading_mode` (the enum name; missing/unknown = Panels).
 **Gestures** (Marvel study gaps #6–#8,
@@ -791,7 +795,7 @@ the overlay (the one in use underlined, as the Library's section bar) or by a do
   = true)`), opening at its left edge going forward and its right edge going back
   (`startZoom`). Drag moves it sideways until its edge meets the screen's (so a swipe doesn't
   turn it); taps still turn pages (it counts as fitted), pinch zooms as on any page. With **Rotate
-  spreads** On (overlay; key `comic_rotate_spreads`, a boolean; missing = Off) a spread is
+  spreads** On (Comic Settings; key `comic_rotate_spreads`, a boolean; missing = Off) a spread is
   instead shown turned a quarter turn, its top to the screen's left (`PageLayout.ROTATED`:
   the picture is turned when decoded, `ComicPageImages.turnLeft`), fitted whole — turn the
   phone clockwise to read it. Sharp pieces of a turned page are read from the page
@@ -807,7 +811,11 @@ the overlay (the one in use underlined, as the Library's section bar) or by a do
   part on screen evenly; drawn in ComicScreen with an `Animatable` for `ZoomMove.durationMs`,
   from wherever the page was last drawn, so a tap mid-move carries on smoothly). Every move
   the viewer makes itself (to a panel, out to the whole page, switching mode) uses that speed.
-  - **Hide rest of page** (overlay, "All comics", Panels mode; key `comic_hide_rest_of_page`, a
+  **Panel transition is no longer offered** (Marvel study phase 3, Jordan's call): on the phone
+  LightOS turns system animations off, so every move is an instant jump anyway (study C3). The
+  setting has no row; the saved value (`comic_panel_transition`) and the movement code are
+  unchanged.
+  - **Hide rest of page** (Comic Settings, "Panels mode, all comics"; key `comic_hide_rest_of_page`, a
     boolean; missing = On): everything on the screen outside the view shown is drawn black
     (`ComicViewState.viewBox`, `screenBoxOf`; a clip drawn over the page in ComicScreen), so only
     the one view shows; neighbouring panels are hidden, not dimmed. The black box slides with the
@@ -815,8 +823,8 @@ the overlay (the one in use underlined, as the Library's section bar) or by a do
     Off: the rest of the page shows round the view, as before.
   - **Steps** (`pageSteps`): a page is its views, plus the whole page fitted as a step of its own
     before them (**Show whole page first**, key `comic_whole_page_first`; missing = Off) and after
-    them (**Show whole page last**, key `comic_whole_page_last`; missing = On); both in the
-    overlay's "All comics", Panels mode, booleans. A whole-page step **waits for a tap**: nothing
+    them (**Show whole page last**, key `comic_whole_page_last`; missing = On); both in
+    Comic Settings, "Panels mode, all comics", booleans. A whole-page step **waits for a tap**: nothing
     moves on by itself. A tap on the right goes to the next step, past the last step to the next
     page's first step (with Show whole page last Off, the last view goes straight to the next
     page); on the comic's last page, to the end card. A tap on the left goes to the previous step,
@@ -827,7 +835,7 @@ the overlay (the one in use underlined, as the Library's section bar) or by a do
     the nearest view). The slider opens a page on its first step.
   A page with no panels (or one that can't be read) is one step, shown whole; the next tap
   turns the page. Pinch and drag do nothing in Panels mode (a sideways swipe steps, above).
-  Switching to Full page zooms out to the whole page; switching to Panels by the overlay's bar
+  Switching to Full page zooms out to the whole page; switching to Panels by the overlay's mode button
   goes to the page's first view (never a whole-page step), by a double-tap to the view under
   the finger.
   Everything here that says "panel" steps through the page's **views** (below), and the saved
@@ -836,7 +844,7 @@ the overlay (the one in use underlined, as the Library's section bar) or by a do
   github.com/batunii/chika, MPL: idea only, no code). Between the detector and the viewer
   (`ComicViewModel.panelsOf`), each page's panels, in reading order, become views, worked out
   for the screen (1080 × 1240 until the page area is measured) and the Panel margin:
-  - **Group small panels** (overlay, "All comics", Panels mode; key `comic_group_panels`, a
+  - **Group small panels** (Comic Settings, "Panels mode, all comics"; key `comic_group_panels`, a
     boolean; missing = On): neighbours in reading order that would each be shown at over 2.5×
     (`SMALL_PANEL_ZOOM`), in one row (heights overlapping by half the smaller), become one view
     while the group still shows at 2× or more (`GROUP_READABLE_ZOOM`) and covers no other panel
@@ -874,21 +882,40 @@ the overlay (the one in use underlined, as the Library's section bar) or by a do
   turn pages (the middle column still shows the overlay; a double-tap still switches to Panels,
   at the view under the finger); pinch and drag work. Turning a page
   always shows the next one fitted. The sharp piece (below) works in Panels mode too.
-- **Overlay** (a middle-column tap or a long press; a tap on the page hides it, a side tap
-  turning too): at the top, the theme's colors,
-  back, the title, "Page 12 of 30", a slider (`LightTouchableProgressBar`, not drawn for a
-  one-page comic), the FULL PAGE / PANELS bar, then the settings of the mode in use: in
-  Panels "Panel margin ‹ None ›" and "Panel transition ‹ Smooth ›" (`StepperRow`), "Group small
-  panels", "Hide rest of page", "Show whole page first" and "Show whole page last" (`OnOffRow`), in Full
-  page "Rotate spreads On/Off" (`OnOffRow`); then, in both modes, "Crop margins On/Off"
-  (`OnOffRow`) and "Clean up scans ‹ Auto ›" (`StepperRow`: Off, Auto, Strong). They apply at
-  once (a new margin re-zooms the panel shown; Crop margins reads the page again) and are
-  remembered for every comic (`ComicViewSettingsPreference`: key `comic_panel_transition`, the
-  enum name, `comic_rotate_spreads`, `comic_crop_margins`, `comic_hide_rest_of_page`,
-  `comic_whole_page_first` and `comic_whole_page_last`, booleans; missing/unknown = the
-  default; the margin is per series, below), except Clean up scans,
-  remembered per folder (`ComicCleanUpPreference`: key `comic_clean_up:<folder path>`, "" for
-  the top folder, the `CleanUp` name; missing/unknown = Auto).
+- **Overlay** (Marvel study phase 3, gaps #9–#11 and #15; a middle-column tap or a long press;
+  a tap on the page hides it, a side tap turning too). It floats over the page, in the theme's
+  colors, and the page doesn't move:
+  - **Top bar** (3 grid units, built from SDK pieces because `LightTopBar` has one right slot):
+    back, the title (one line, ellipsized), the **mode button** — the word PANELS or FULL PAGE,
+    the mode in use; tapping it switches to the other (`switchMode`, the same as the old bar:
+    into Panels, the page's first view) and the word changes — and ⋯ (`ELLIPSES`), which hides
+    the overlay and opens **ComicSettingsScreen**.
+  - **Bottom panel**: the page slider (`LightTouchableProgressBar`, not drawn for a one-page
+    comic), then a `LightBottomBar`: the rewind icon (`REWIND`, previous comic) at the left, "12 / 30"
+    (`pageOfText`; the slider's page while it's dragged) in the middle, the fast-forward icon
+    (`FAST_FORWARD`, next comic) at the right. They open the nearest
+    comic that can open, or note, before / after this one in its folder (`neighbourInFolder`:
+    `itemsBefore` nearest first, `itemsAfter`), handed back to the opener as NEXT IN FOLDER is
+    (`goBack(NextInFolder)`), so this comic closes and back returns to the folder. Both are
+    looked for once (`findNeighbours`, off the main thread; a comic not read yet is read then)
+    the first time the overlay opens or the last page shows. A button is left out while there's
+    nothing that way or it isn't known yet: its absence says so, not a lighter tone.
+- **ComicSettingsScreen** (top bar back, "Comic Settings"): every setting, whatever the mode in
+  use, in a `LightScrollView` of `OnOffRow` / `StepperRow` rows under lighter headings:
+  "This page" (Panels on this page, Two-page spread), "This series" (Direction ‹ ›, Spreads ‹ ›,
+  "Rotate spreads (Full page)", Panel margin ‹ None ›, Clean up scans ‹ Auto ›: Off, Auto,
+  Strong, or "Done on PC"), "Panels mode, all comics" (Group small panels, Hide rest of page,
+  Show whole page first, Show whole page last), "All comics" (Crop margins, Auto-advance).
+  Bottom bar: ADD TO LIST (→ AddToListScreen) and DETAILS (→ ComicDetailsScreen, "Comic
+  details" below). It's handed the open comic's `ComicViewModel` (the viewer stays open
+  underneath), so each change applies at once and is saved as it was from the old overlay (a new
+  margin re-zooms the panel shown; Crop margins reads the page again). Settings are remembered
+  for every comic (`ComicViewSettingsPreference`: `comic_rotate_spreads`, `comic_crop_margins`,
+  `comic_hide_rest_of_page`, `comic_whole_page_first` and `comic_whole_page_last`, booleans;
+  missing/unknown = the default; the margin, mode, direction, spreads and Rotate spreads per
+  series, below), except Clean up scans, remembered per folder (`ComicCleanUpPreference`: key
+  `comic_clean_up:<folder path>`, "" for the top folder, the `CleanUp` name; missing/unknown =
+  Auto). A comic removed in DETAILS closes the settings screen and the viewer.
 - **Crop margins** (default On): the page shown is its crop box (Page analysis, below), in
   both modes. The picture decoded is only the crop (`decodeFitted` cuts it while scaling), and
   zoom, pan, panels (`PixelRect.within(crop)`), sharp pieces (moved back by the crop's corner)
@@ -904,13 +931,13 @@ the overlay (the one in use underlined, as the Library's section bar) or by a do
   (with the defaults, always), a page is looked at (`ComicStore.panels`, below) before its
   picture is read, and the next page and the one before are looked at ahead, as panels were. While the slider is dragged the page
   number follows the finger; the page itself opens once the finger rests 200 ms
-  (`SLIDER_REST_MS`), so pages dragged past are never read or saved. At the bottom, ADD TO
-  LIST (→ AddToListScreen) and DETAILS (→ ComicDetailsScreen, "Comic details" below).
+  (`SLIDER_REST_MS`), so pages dragged past are never read or saved.
 - **End card** (a tap forward on the last page, fitted or after its last step): the theme's
   colors; top bar back (leaves the comic) and "Finished"; the title, "Finished" (accent), then
   "Next in folder" (lighter) and its title — the next comic that can open, or note file
   ("… (note)"), after this one in its folder's order (`itemsAfter`; a comic not read yet is
-  read then), looked for once as soon as the last page shows — or "Last in this folder.".
+  read then), looked for once as soon as the last page shows or the overlay opens (with the
+  previous one) — or "Last in this folder.".
   Bottom bar: LAST PAGE (back to the page) and NEXT IN FOLDER (when there is one). Showing
   the card makes the comic Finished (even when it was opened on its last page).
   NEXT IN FOLDER closes this comic and hands the next one back (`goBack(NextInFolder)`) to the
@@ -948,7 +975,7 @@ the overlay (the one in use underlined, as the Library's section bar) or by a do
   Direction (`direction`, `ReadingDirection`: Left to right / Right to left) and Spreads
   (`spreads`, `SpreadSetting`: Auto / Off), plus Clean up scans as before. A series with nothing
   saved starts with the mode and Rotate spreads used last (the old global keys, still written on
-  every change), the margin last picked by hand in the overlay (`comic_panel_margin_picked`,
+  every change), the margin last picked by hand in Comic Settings (`comic_panel_margin_picked`,
   written only when the margin itself changes), else **None**; left to right and spreads Auto.
   (The old `comic_panel_margin` key was written with any setting's change, so it held Normal for
   anyone who never picked a margin; it is no longer read. A margin already saved for a series
@@ -964,14 +991,14 @@ the overlay (the one in use underlined, as the Library's section bar) or by a do
   Panels mode a spread's panels are read one page at a time (`orderPanels(spread = true)`: the
   left half first, or the right half right to left), unless a panel runs across the middle, when
   the spread is read as one page.
-- **This page** (overlay, top): "Panels on this page On/Off" (Panels mode; Off = this page is
-  always shown whole) and "Two-page spread On/Off" (flips the page from what its shape says;
+- **This page** (Comic Settings, top): "Panels on this page On/Off" (Off = in Panels mode this
+  page is always shown whole) and "Two-page spread On/Off" (flips the page from what its shape says;
   set back, the choice is dropped). Kept per comic in `comic_pages:<path>` (a string set:
   `spread:<page>`, `single:<page>`, `whole:<page>`; `PageOverrides`).
-- The overlay groups its rows: "This page", "This series", "All comics".
+- Comic Settings groups its rows: "This page", "This series", "Panels mode, all comics", "All comics".
 - **Reading ahead**: two pages ahead (pictures and page analysis) while the app has room for
   three more screen-sized pictures plus 64 MB (`pagesAhead`, checked at each turn), else one.
-- **Auto-advance** (overlay, "All comics", default Off): at the end card, as soon as the next
+- **Auto-advance** (Comic Settings, "All comics", default Off): at the end card, as soon as the next
   comic in the folder is known it opens by itself (`advanceTo`, handed back like NEXT IN
   FOLDER). A note next, or nothing after this comic ("Last in this folder."), leaves the card up.
 - **Forget my place and settings** (phase 2): `RemoveScreen(offerForget = true)` for comics and

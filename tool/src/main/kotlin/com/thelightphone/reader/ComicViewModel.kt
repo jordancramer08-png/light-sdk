@@ -41,14 +41,17 @@ import com.thelightphone.reader.comics.openingPageIndex
 import com.thelightphone.reader.comics.openingStep
 import com.thelightphone.reader.comics.pageSteps
 import com.thelightphone.reader.comics.pageLayout
+import com.thelightphone.reader.comics.pageSwipe
 import com.thelightphone.reader.comics.pageTap
 import com.thelightphone.reader.comics.pagesToKeep
 import com.thelightphone.reader.comics.panelStep
 import com.thelightphone.reader.comics.panelZoom
 import com.thelightphone.reader.comics.parentPath
 import com.thelightphone.reader.comics.rotatedRegionInPage
+import com.thelightphone.reader.comics.rotatedSpotInPage
 import com.thelightphone.reader.comics.savedStepNumber
 import com.thelightphone.reader.comics.sliderPage
+import com.thelightphone.reader.comics.stepAt
 import com.thelightphone.reader.comics.within
 import com.thelightphone.reader.data.ComicCleanUpPreference
 import com.thelightphone.reader.data.ComicMeta
@@ -227,9 +230,6 @@ class ComicViewModel(
     /** Set while the page shown waits for its panels, to open on the right one. */
     private var pendingEntry: PanelEntry? = null
 
-    /** In Panels mode, the whole page is shown until the next tap (a double-tap). */
-    private var wholePageHeld = false
-
     /** In Panels mode, which of the page's steps ([stepsOf]) is shown. */
     private var step = 0
 
@@ -280,41 +280,101 @@ class ComicViewModel(
         val current = _state.value
         if (current.pageIndex < 0) return
         _state.update { it.copy(picture = null, zoom = PageZoom(), move = nextMove(animated = false), sharp = null, viewBox = null) }
-        if (current.panel >= 0 && !wholePageHeld) showStep(step, animated = false)
+        if (current.panel >= 0) showStep(step, animated = false)
         loadPictures(current.pageIndex)
     }
 
+    /**
+     * A single tap: the left column back, the right column on, the middle column the overlay
+     * ([pageTap]). With the overlay up, a side tap hides it and still turns; a middle tap hides it.
+     */
     fun tap(x: Float, y: Float) {
         val current = _state.value
         if (!current.isReady || screenWidth == 0 || current.ended) return
+        val panels = current.mode == ComicReadingMode.PANELS
+        // In Panels mode the page is always zoomed onto a view; taps still move on.
+        val zoomed = !panels && current.zoom.isZoomed
+        val action = pageTap(x, screenWidth, zoomed, rightToLeft = current.settings.direction.isRightToLeft)
         if (current.overlayShown) {
             hideOverlay()
-            return
+            if (action == PageTap.TOGGLE_OVERLAY) return
         }
-        val panels = current.mode == ComicReadingMode.PANELS
-        // In Panels mode the page is always zoomed onto a panel; taps still move on.
-        val rightToLeft = current.settings.direction.isRightToLeft
-        when (pageTap(x, y, screenWidth, screenHeight, zoomed = !panels && current.zoom.isZoomed, rightToLeft = rightToLeft)) {
-            PageTap.TOGGLE_OVERLAY -> _state.update { it.copy(overlayShown = true) }
-            PageTap.PREVIOUS -> if (panels) panelTap(forward = false) else goToPage(current.pageIndex - 1)
+        if (action == PageTap.TOGGLE_OVERLAY) showOverlay() else turn(action)
+    }
+
+    /**
+     * A finger moved ([dx], [dy]) and lifted, without a pinch: sideways it steps like a side tap
+     * ([pageSwipe]). In Full page mode a zoomed page (or a spread wider than the screen) was
+     * being dragged instead, so it doesn't turn.
+     */
+    fun swipe(dx: Float, dy: Float) {
+        val current = _state.value
+        if (!current.isReady || screenWidth == 0 || current.ended) return
+        if (current.mode == ComicReadingMode.FULL_PAGE) {
+            val geometry = geometry() ?: return
+            if (current.zoom.isZoomed || geometry.pansSideways(current.zoom)) return
+        }
+        val action = pageSwipe(dx, dy, screenWidth, rightToLeft = current.settings.direction.isRightToLeft)
+        if (action == PageTap.NOTHING) return
+        hideOverlay()
+        turn(action)
+    }
+
+    /** Back or on one step: a view in Panels mode, a page in Full page mode. */
+    private fun turn(action: PageTap) {
+        val panels = _state.value.mode == ComicReadingMode.PANELS
+        when (action) {
+            PageTap.PREVIOUS -> if (panels) panelTap(forward = false) else goToPage(_state.value.pageIndex - 1)
             PageTap.NEXT -> if (panels) panelTap(forward = true) else goOn()
-            PageTap.NOTHING -> Unit
+            else -> Unit
         }
+    }
+
+    /** A long press, or a middle tap: the overlay. */
+    fun showOverlay() {
+        val current = _state.value
+        if (!current.isReady || current.ended) return
+        _state.update { it.copy(overlayShown = true) }
     }
 
     fun hideOverlay() {
         _state.update { it.copy(overlayShown = false) }
     }
 
-    /** Full page mode: zoom in at the spot, or fit again. Panels mode: the whole page until the next tap. */
-    fun doubleTap(x: Float, y: Float) {
-        if (_state.value.ended) return
-        if (_state.value.mode == ComicReadingMode.PANELS) {
-            showWholePageOrPanel()
-            return
+    /**
+     * A double-tap: Full page ↔ Panels. Into Panels it opens the view under the finger
+     * ([stepAt]). Returns the mode now in use when it changed (for the screen's message), else null.
+     */
+    fun doubleTap(x: Float, y: Float): ComicReadingMode? {
+        val current = _state.value
+        if (!current.isReady || current.ended) return null
+        hideOverlay()
+        if (current.mode == ComicReadingMode.PANELS) {
+            changeMode(ComicReadingMode.FULL_PAGE)
+        } else {
+            val spot = spotInCrop(x, y)
+            val index = current.pageIndex
+            val pick: (List<Int>) -> Int = { steps ->
+                if (spot == null) firstViewStep(steps) else stepAt(steps, viewsInCrop(index), spot.first, spot.second)
+            }
+            changeMode(ComicReadingMode.PANELS, pick)
         }
-        val geometry = geometry() ?: return
-        setZoom(geometry.doubleTap(_state.value.zoom, x, y))
+        return _state.value.mode.takeIf { it != current.mode }
+    }
+
+    /** Where the screen spot ([x], [y]) is on the page shown, in its crop's pixels; null while the page is being read. */
+    private fun spotInCrop(x: Float, y: Float): Pair<Float, Float>? {
+        val picture = _state.value.picture ?: return null
+        val geometry = geometry() ?: return null
+        val (shownX, shownY) = geometry.pictureSpot(_state.value.zoom, x, y)
+        return if (picture.layout == PageLayout.ROTATED) rotatedSpotInPage(shownX, shownY, picture.crop.width) else shownX to shownY
+    }
+
+    /** Page [index]'s views in its crop's pixels (as [showPanel] frames them); empty until its panels are known. */
+    private fun viewsInCrop(index: Int): List<PixelRect> {
+        val found = analyses[index] ?: return emptyList()
+        val crop = cropFor(index, found.pageWidth, found.pageHeight)
+        return panelsOf(index).map { it.within(crop) }
     }
 
     /** A pinch or drag: zoom by [factor] around ([focusX], [focusY]) and move by ([dx], [dy]). Full page mode only. */
@@ -325,17 +385,16 @@ class ComicViewModel(
         setZoom(geometry.panBy(zoomed, dx, dy))
     }
 
-    /** A long press anywhere: Full page ↔ Panels. */
-    fun switchMode() {
-        val next = if (_state.value.mode == ComicReadingMode.PANELS) ComicReadingMode.FULL_PAGE else ComicReadingMode.PANELS
-        setMode(next)
-    }
+    /** From the overlay's Full page / Panels bar. Remembered for the series. */
+    fun setMode(mode: ComicReadingMode) = changeMode(mode)
 
-    /** From the overlay's Full page / Panels bar, or a long press. Remembered for every comic. */
-    fun setMode(mode: ComicReadingMode) {
+    /**
+     * Switches mode. Into Panels it opens on the step [pick] chooses from the page's steps once
+     * its panels are known: by default the page's first view (never a whole-page step).
+     */
+    private fun changeMode(mode: ComicReadingMode, pick: (List<Int>) -> Int = ::firstViewStep) {
         val current = _state.value
         if (mode == current.mode || !current.isReady || current.ended) return
-        wholePageHeld = false
         _state.update { it.copy(mode = mode) }
         viewModelScope.launch { modePreference.save(folder, mode) }
         // A spread is laid out differently in each mode: its picture is read again.
@@ -348,8 +407,7 @@ class ComicViewModel(
             moveZoom(startZoom() ?: PageZoom(), animated = true)
             savePosition()
         } else {
-            // Switching to Panels opens on the page's first view, not on its whole page.
-            pendingEntry = PanelEntry(saved = 0) { steps -> firstViewStep(steps) }
+            pendingEntry = PanelEntry(saved = 0, pick)
             savePosition()
             if (current.pageIndex in analyses) enterPanels(animated = true) else lookForPanels(current.pageIndex)
         }
@@ -430,7 +488,6 @@ class ComicViewModel(
     /** Panels mode: the panels changed order or count, so the page starts again on its first view. */
     private fun restartPanels() {
         if (_state.value.mode != ComicReadingMode.PANELS) return
-        wholePageHeld = false
         forgetAhead()
         val index = _state.value.pageIndex
         if (index !in analyses) return
@@ -489,10 +546,10 @@ class ComicViewModel(
         if (settings.wholePageFirst != old.wholePageFirst || settings.wholePageLast != old.wholePageLast) keepPlaceInSteps()
     }
 
-    /** Panels mode, a view shown (not the whole page, not waiting for panels, not held whole by a double-tap). */
+    /** Panels mode, a view shown (not the whole page, not waiting for panels). */
     private fun onView(): Boolean {
         val current = _state.value
-        return current.mode == ComicReadingMode.PANELS && current.panel >= 0 && !wholePageHeld && current.pageIndex in analyses
+        return current.mode == ComicReadingMode.PANELS && current.panel >= 0 && current.pageIndex in analyses
     }
 
     /**
@@ -502,7 +559,7 @@ class ComicViewModel(
      */
     private fun keepPlaceInSteps() {
         val current = _state.value
-        if (current.mode != ComicReadingMode.PANELS || current.pageIndex !in analyses || wholePageHeld) return
+        if (current.mode != ComicReadingMode.PANELS || current.pageIndex !in analyses) return
         val steps = stepsOf(current.pageIndex)
         if (current.panel >= 0) {
             step = steps.indexOf(current.panel).coerceAtLeast(0)
@@ -638,30 +695,12 @@ class ComicViewModel(
     /** Panels mode: a tap on the right ([forward]) or left side. */
     private fun panelTap(forward: Boolean) {
         val current = _state.value
-        if (wholePageHeld) {
-            wholePageHeld = false
-            showStep(step, animated = true)
-            return
-        }
         // The page's panels are still being looked for: wait for them rather than skip the page.
         if (pendingEntry != null && current.pageIndex !in analyses) return
         when (val next = panelStep(forward, step, stepsOf(current.pageIndex).size)) {
             is PanelStep.ToStep -> showStep(next.step, animated = true)
             PanelStep.NextPage -> goOn()
             PanelStep.PreviousPage -> goToPage(current.pageIndex - 1)
-        }
-    }
-
-    /** Panels mode double-tap: the whole page, or back to the view if the whole page is showing. */
-    private fun showWholePageOrPanel() {
-        val current = _state.value
-        if (current.panel < 0) return
-        if (wholePageHeld) {
-            wholePageHeld = false
-            showStep(step, animated = true)
-        } else {
-            wholePageHeld = true
-            moveZoom(PageZoom(), animated = true)
         }
     }
 
@@ -747,7 +786,6 @@ class ComicViewModel(
      */
     private fun showPage(index: Int, movedByReader: Boolean, entry: PanelEntry) {
         sharpJob?.cancel()
-        wholePageHeld = false
         step = 0
         if (aheadKey?.pageIndex != index) forgetAhead()
         val panels = _state.value.mode == ComicReadingMode.PANELS

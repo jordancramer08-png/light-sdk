@@ -1,5 +1,6 @@
 package com.thelightphone.reader.comics
 
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -15,33 +16,51 @@ import kotlin.math.roundToInt
 /** Pinching stops here: 4 times the fitted size. */
 const val MAX_ZOOM = 4f
 
-/** A double-tap on a fitted page zooms this much, at the spot tapped. */
-const val DOUBLE_TAP_ZOOM = 2.5f
+/**
+ * The screen is three full-height columns (measured on the Marvel app, docs/MARVEL_APP_STUDY.md
+ * B2): the left quarter goes back, the right quarter goes on, the middle half shows (or hides)
+ * the overlay.
+ */
+const val SIDE_TAP_FRACTION = 0.25f
 
-/** A tap in the top 15% of the screen shows (or hides) the overlay. */
-const val OVERLAY_TAP_FRACTION = 0.15f
+/** A swipe must move the finger at least this share of the screen's width sideways. */
+const val SWIPE_MIN_FRACTION = 0.08f
 
-/** A tap in the left 30% goes back a page, the rest goes forward (as in the book reader). */
-const val PREVIOUS_PAGE_TAP_FRACTION = 0.3f
+/** ... and sideways by more than this many times as far as up or down; else it's an up / down swipe, which does nothing. */
+const val SWIPE_SIDEWAYS_RATIO = 1.5f
 
 /** Anything closer to 1 than this counts as fitted (pinching back never lands exactly on 1). */
 private const val FITTED_ZOOM_SLACK = 0.01f
 
-/** What a single tap on the page does. */
+/** What a single tap (or a swipe) on the page does. */
 enum class PageTap { TOGGLE_OVERLAY, PREVIOUS, NEXT, NOTHING }
 
 /**
- * Top 15%: the overlay (even while zoomed). Otherwise left 30% back, rest forward — or nothing
- * while zoomed. [rightToLeft] (manga) mirrors the sides: the right 30% goes back.
+ * Three columns, whatever the height: the left quarter back, the right quarter on, the middle
+ * half the overlay (even while zoomed). While [zoomed] the side columns do nothing.
+ * [rightToLeft] (manga) mirrors the sides: the right quarter goes back.
  */
-fun pageTap(x: Float, y: Float, screenWidth: Int, screenHeight: Int, zoomed: Boolean, rightToLeft: Boolean = false): PageTap {
+fun pageTap(x: Float, screenWidth: Int, zoomed: Boolean, rightToLeft: Boolean = false): PageTap {
     val fromBackSide = if (rightToLeft) screenWidth - x else x
+    val side = screenWidth * SIDE_TAP_FRACTION
     return when {
-        y < screenHeight * OVERLAY_TAP_FRACTION -> PageTap.TOGGLE_OVERLAY
+        fromBackSide >= side && fromBackSide <= screenWidth - side -> PageTap.TOGGLE_OVERLAY
         zoomed -> PageTap.NOTHING
-        fromBackSide < screenWidth * PREVIOUS_PAGE_TAP_FRACTION -> PageTap.PREVIOUS
+        fromBackSide < side -> PageTap.PREVIOUS
         else -> PageTap.NEXT
     }
+}
+
+/**
+ * A finger that moved [dx], [dy] and lifted: a swipe to the left (the finger moving left) goes on,
+ * to the right goes back; [rightToLeft] mirrors that. Too short, or more up / down than sideways:
+ * nothing.
+ */
+fun pageSwipe(dx: Float, dy: Float, screenWidth: Int, rightToLeft: Boolean = false): PageTap {
+    val sideways = abs(dx)
+    if (sideways < screenWidth * SWIPE_MIN_FRACTION || sideways <= abs(dy) * SWIPE_SIDEWAYS_RATIO) return PageTap.NOTHING
+    val towardsLeft = dx < 0
+    return if (towardsLeft != rightToLeft) PageTap.NEXT else PageTap.PREVIOUS
 }
 
 /** How much a page is scaled so it fits whole on the screen (below 1 shrinks it). */
@@ -75,6 +94,9 @@ fun pageLayout(spread: Boolean, mode: ComicReadingMode, rotateSpreads: Boolean):
  */
 fun rotatedRegionInPage(region: PixelRect, pageWidth: Int): PixelRect =
     PixelRect(left = pageWidth - region.bottom, top = region.left, right = pageWidth - region.top, bottom = region.right)
+
+/** Where a spot ([x], [y]) of a [PageLayout.ROTATED] page's turned picture is in the page itself (as [rotatedRegionInPage]). */
+fun rotatedSpotInPage(x: Float, y: Float, pageWidth: Int): Pair<Float, Float> = pageWidth - y to x
 
 /**
  * How a page is zoomed: [zoom] 1 = fitted, up to [MAX_ZOOM]. [panX] / [panY] move the page's
@@ -146,9 +168,12 @@ class PageGeometry(
     fun panBy(zoom: PageZoom, dx: Float, dy: Float): PageZoom =
         clamp(zoom.copy(panX = zoom.panX + dx, panY = zoom.panY + dy))
 
-    /** Double-tap: a fitted page zooms to [DOUBLE_TAP_ZOOM] at the spot; a zoomed one fits again. */
-    fun doubleTap(zoom: PageZoom, x: Float, y: Float): PageZoom =
-        if (zoom.isZoomed) clamp(PageZoom()) else zoomBy(zoom, DOUBLE_TAP_ZOOM, x, y)
+    /** True when part of the page is off the screen sideways at [zoom], so a drag moves it (zoomed, or a height-fitted spread). */
+    fun pansSideways(zoom: PageZoom): Boolean = shownWidth(zoom) > screenWidth + 0.5f
+
+    /** The spot ([x], [y]) on the screen in the shown picture's own pixels, at [zoom] (it may lie off the picture). */
+    fun pictureSpot(zoom: PageZoom, x: Float, y: Float): Pair<Float, Float> =
+        (x - pageLeft(zoom)) / scale(zoom) to (y - pageTop(zoom)) / scale(zoom)
 
     /**
      * How a page opens: fitted, and a spread wider than the screen at its left edge reading

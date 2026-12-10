@@ -162,4 +162,42 @@ class PanelReadingTest {
         val from = geometry.panelZoom(PixelRect(0, 0, 500, 500))
         assertEquals(PageZoom(), geometry.between(from, PageZoom(), 1f))
     }
+
+    // Three views: a top strip, and two panels side by side under it, with a 20 px gutter.
+    private val views = listOf(PixelRect(0, 0, 1000, 400), PixelRect(0, 420, 490, 1000), PixelRect(510, 420, 1000, 1000))
+
+    @Test
+    fun aDoubleTapOpensTheViewUnderTheFinger() {
+        assertEquals(0, viewAt(views, 500f, 200f))
+        assertEquals(1, viewAt(views, 100f, 700f))
+        assertEquals(2, viewAt(views, 900f, 700f))
+    }
+
+    @Test
+    fun aDoubleTapInAGutterOrOffThePageOpensTheNearestView() {
+        assertEquals(1, viewAt(views, 495f, 700f))
+        assertEquals(2, viewAt(views, 1300f, 900f))
+        assertEquals(0, viewAt(views, 300f, -50f))
+        assertEquals(null, viewAt(emptyList(), 300f, 300f))
+    }
+
+    @Test
+    fun ofViewsHoldingTheSpotTheSmallestWins() {
+        // A doubtful page: view 0 is the whole page, then its panels.
+        val doubtful = listOf(PixelRect(0, 0, 1000, 1000)) + views
+        assertEquals(2, viewAt(doubtful, 100f, 700f))
+        assertEquals(3, viewAt(doubtful, 900f, 700f))
+        assertEquals(0, viewAt(doubtful, 500f, 410f))
+    }
+
+    @Test
+    fun theViewUnderTheFingerBecomesItsStep() {
+        // Show whole page first: the views are steps 1, 2, 3.
+        val steps = pageSteps(3, wholeFirst = true, wholeLast = true)
+        assertEquals(3, stepAt(steps, views, 900f, 700f))
+        // No views known: the page's first view.
+        assertEquals(1, stepAt(steps, emptyList(), 900f, 700f))
+        // A page shown whole: its only step.
+        assertEquals(0, stepAt(listOf(WHOLE_PAGE), emptyList(), 10f, 10f))
+    }
 }

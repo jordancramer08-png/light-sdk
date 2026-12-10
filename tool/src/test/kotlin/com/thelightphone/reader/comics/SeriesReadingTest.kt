@@ -90,10 +90,21 @@ class SeriesReadingTest {
 
     @Test
     fun rightToLeftTapsAreMirrored() {
-        // Manga: the right 30% goes back, the rest forward.
-        assertEquals(PageTap.PREVIOUS, pageTap(900f, 600f, 1080, 1240, zoomed = false, rightToLeft = true))
-        assertEquals(PageTap.NEXT, pageTap(200f, 600f, 1080, 1240, zoomed = false, rightToLeft = true))
-        assertEquals(PageTap.TOGGLE_OVERLAY, pageTap(200f, 100f, 1080, 1240, zoomed = false, rightToLeft = true))
+        // Manga: the right quarter goes back, the left quarter on, the middle is still the overlay.
+        assertEquals(PageTap.PREVIOUS, pageTap(900f, 1080, zoomed = false, rightToLeft = true))
+        assertEquals(PageTap.PREVIOUS, pageTap(811f, 1080, zoomed = false, rightToLeft = true))
+        assertEquals(PageTap.NEXT, pageTap(200f, 1080, zoomed = false, rightToLeft = true))
+        assertEquals(PageTap.NEXT, pageTap(269f, 1080, zoomed = false, rightToLeft = true))
+        assertEquals(PageTap.TOGGLE_OVERLAY, pageTap(540f, 1080, zoomed = false, rightToLeft = true))
+        assertEquals(PageTap.NOTHING, pageTap(900f, 1080, zoomed = true, rightToLeft = true))
+    }
+
+    @Test
+    fun rightToLeftSwipesAreMirrored() {
+        // Manga: swiping right goes on, swiping left goes back; up and down still do nothing.
+        assertEquals(PageTap.NEXT, pageSwipe(300f, 0f, 1080, rightToLeft = true))
+        assertEquals(PageTap.PREVIOUS, pageSwipe(-300f, 0f, 1080, rightToLeft = true))
+        assertEquals(PageTap.NOTHING, pageSwipe(0f, 400f, 1080, rightToLeft = true))
     }
 
     @Test

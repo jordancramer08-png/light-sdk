@@ -124,9 +124,10 @@ reader/
     ComicSettings.kt    the viewer's settings (§12 part 5): PanelMargin, PanelTransition, ComicViewSettings
     SeriesReading.kt    per series (§12 "Series reading"): ReadingDirection, SpreadSetting, isSpreadPage,
                         orderPanels (right to left, a spread's pages one after the other), PageOverrides
-    ComicView.kt        the viewer's arithmetic: pageTap (tap zones), fitScale, PageLayout / pageLayout
-                        (spreads), PageZoom, PageGeometry (zoom at a spot, pan limits, double-tap,
-                        startZoom, visibleRegion, regionSampleSize), rotatedRegionInPage, fittedSize,
+    ComicView.kt        the viewer's arithmetic: pageTap (the three tap columns), pageSwipe, fitScale,
+                        PageLayout / pageLayout (spreads), PageZoom, PageGeometry (zoom at a spot, pan
+                        limits, pansSideways, pictureSpot, startZoom, visibleRegion, regionSampleSize),
+                        rotatedRegionInPage / rotatedSpotInPage, fittedSize,
                         openingPageIndex, pagesToKeep, sliderPage / sliderFraction
     PanelDetector.kt    panel detection (§12 part 3): GrayImage, grayFromArgb, shrinkToLongSide,
                         gutterLevel, searchPanels / detectPanels / cutPanels (XY-cut), PanelTuning
@@ -141,7 +142,8 @@ reader/
     RegionPanelDetector.kt  findRegionPanels (flood the gutter, connected regions), readingOrder
     PanelReading.kt     Panels mode (§12 part 4): ComicReadingMode, pageSteps (a page's views plus
                         its whole-page steps), panelStep (where a tap goes), enteringStep,
-                        firstViewStep, openingStep / savedStepNumber, panelZoom (a panel
+                        firstViewStep, viewAt / stepAt (the view under a double-tap),
+                        openingStep / savedStepNumber, panelZoom (a panel
                         filling the screen), between (the animated move between two zooms),
                         nextPanelSpot (where the next tap lands, to read it sharply ahead),
                         screenBoxOf / ScreenBox (Hide rest of page's box on the screen)
@@ -226,7 +228,8 @@ reader/
                         sharp piece (and the next one read ahead), settings, the end card, saving the place
   ComicFolderScreen.kt  the folder screen, and openComicEntry / openComic (opening a comic, and what
                         its Next in folder hands back)
-  ComicScreen.kt (the page viewer, overlay, end card), ComicNoteScreen.kt, ComicDetailsScreen.kt
+  ComicScreen.kt (the page viewer, its gestures, overlay, end card), ComicNoteScreen.kt, ComicDetailsScreen.kt
+  ScreenMessage.kt      the short message near the bottom ("Panels on"), shown through the SDK's LightModalManager
 tool/schemas/           Room's saved schema for each database version (checked in)
 ```
 
@@ -757,18 +760,37 @@ are left out). Rows are the Library's 7-unit `UniformRow`s in a `LightLazyScroll
 
 **ComicScreen** — the viewer. Black background, no bars. Two reading modes, **Panels
 (default)** and **Full page** (`ComicReadingMode`), switched by the FULL PAGE / PANELS bar in
-the overlay (the one in use underlined, as the Library's section bar) or by a long press
-anywhere on the page; remembered for every comic in `lightContext.dataStore` (key
-`comic_reading_mode`, the enum name; missing/unknown = Panels). Taps (`pageTap`): the top
-15% shows the overlay; below it the left 30% goes back and the rest goes on (as in the book
-reader; nothing before the first page, and past the last the end card, below). A single tap
-waits a moment to be sure it isn't a double-tap.
-- **Full page mode**: the page fitted whole to the screen (`fitScale`, centered); taps turn pages.
+the overlay (the one in use underlined, as the Library's section bar) or by a double-tap
+(below); remembered per series (Series reading, below), the last one used also in
+`lightContext.dataStore` key `comic_reading_mode` (the enum name; missing/unknown = Panels).
+**Gestures** (Marvel study gaps #6–#8,
+`docs/MARVEL_APP_STUDY.md` B2, B5), the same in both modes:
+- **Taps** (`pageTap`): three full-height columns, whatever the height: the left quarter
+  (`SIDE_TAP_FRACTION` 0.25; x < 270 on the phone) goes back, the right quarter (x > 810) goes
+  on, the middle half shows the overlay (nothing before the first page, and past the last the
+  end card, below). There is no top strip any more. With the overlay up, a middle tap hides it
+  and a side tap hides it and still turns. A single tap waits a moment to be sure it isn't a
+  double-tap.
+- **Swipes** (`pageSwipe`): a finger moving sideways at least 8% of the screen's width
+  (`SWIPE_MIN_FRACTION`) and more than 1.5× as far as up or down (`SWIPE_SIDEWAYS_RATIO`), then
+  lifting: to the left goes on, to the right goes back, as the side taps (a view in Panels mode,
+  a page in Full page mode). Up or down, too short, or any gesture that used two fingers: nothing.
+  In Full page mode a zoomed page, or a spread wider than the screen (`pansSideways`), is dragged
+  instead and doesn't turn.
+- **Double-tap**: switches Full page ↔ Panels and shows "Panels on" or "Panels off" near the
+  bottom for 2 seconds (`ScreenMessage`, through the SDK's `LightModalManager`; the words say
+  it, the theme's colors, outlined; it takes no touches and goes when the comic closes). Into
+  Panels it opens the view under the finger (`stepAt` / `viewAt`: the smallest view holding the
+  spot, else the nearest; a turned spread's spot is turned back, `rotatedSpotInPage`), even
+  while the page's panels are still being looked for. Into Full page, the page fitted.
+- **Long press**: shows the overlay, nothing else.
+- **Pinch** (Full page mode): zooms (below). Double-tap no longer zooms.
+- **Full page mode**: the page fitted whole to the screen (`fitScale`, centered); taps and swipes turn pages.
 - **Spreads** (Full page mode only; `isSpread`: a page wider than tall; `pageLayout`): fitted to
   the screen's height, wider than the screen (`PageLayout.FIT_HEIGHT`, `PageGeometry(fitHeight
   = true)`), opening at its left edge going forward and its right edge going back
-  (`startZoom`). Drag moves it sideways until its edge meets the screen's; taps still turn
-  pages (it counts as fitted), pinch and double-tap zoom as on any page. With **Rotate
+  (`startZoom`). Drag moves it sideways until its edge meets the screen's (so a swipe doesn't
+  turn it); taps still turn pages (it counts as fitted), pinch zooms as on any page. With **Rotate
   spreads** On (overlay; key `comic_rotate_spreads`, a boolean; missing = Off) a spread is
   instead shown turned a quarter turn, its top to the screen's left (`PageLayout.ROTATED`:
   the picture is turned when decoded, `ComicPageImages.turnLeft`), fitted whole — turn the
@@ -779,8 +801,8 @@ waits a moment to be sure it isn't a double-tap.
   so the current panel fills the screen less a margin (**Panel margin**: **None 0% (default
   for a series with nothing saved: each view edge to edge)**, Tight 1%, Normal 3%, Roomy 6% of
   the screen's shorter side; `PanelMargin`, `panelZoom`), centered even at the page's edge (the page may sit past its
-  edge here, unlike pinching), at most 4×. A tap on the right moves to the next panel in
-  reading order, on the left to the previous one, sliding there (**Panel transition**: Off =
+  edge here, unlike pinching), at most 4×. A tap on the right (or a swipe left) moves to the
+  next panel in reading order, on the left (or a swipe right) to the previous one, sliding there (**Panel transition**: Off =
   a jump, Fast 150 ms, **Smooth 250 ms (default)**; `PanelTransition`; `between` moves the
   part on screen evenly; drawn in ComicScreen with an `Animatable` for `ZoomMove.durationMs`,
   from wherever the page was last drawn, so a tap mid-move carries on smoothly). Every move
@@ -804,9 +826,10 @@ waits a moment to be sure it isn't a double-tap.
     no second one. Switching either setting keeps the view shown (on a whole page that's gone,
     the nearest view). The slider opens a page on its first step.
   A page with no panels (or one that can't be read) is one step, shown whole; the next tap
-  turns the page. Double-tap shows the whole page until the next tap, which returns to the
-  view. Pinch and drag do nothing in Panels mode. Switching to Full page zooms out to the whole
-  page; switching to Panels goes to the page's first view (never a whole-page step).
+  turns the page. Pinch and drag do nothing in Panels mode (a sideways swipe steps, above).
+  Switching to Full page zooms out to the whole page; switching to Panels by the overlay's bar
+  goes to the page's first view (never a whole-page step), by a double-tap to the view under
+  the finger.
   Everything here that says "panel" steps through the page's **views** (below), and the saved
   `panel` is the view's number (`savedStepNumber`).
 - **Views** (`comics/ViewPlanner.kt`, `planViews`; the merge-and-divide idea is from chika,
@@ -844,13 +867,15 @@ waits a moment to be sure it isn't a double-tap.
   pages left behind is dropped: a page change cancels queued pictures, panels and pieces
   (a decode already running finishes and is thrown away), and pages open for pieces are
   closed except the one shown and the next.
-- **Zoom** (Full page mode): pinch zooms around the fingers, 1× (fitted) to 4× (`MAX_ZOOM`); double-tap on a
-  fitted page zooms 2.5× (`DOUBLE_TAP_ZOOM`) at that spot, double-tap again fits it. A zoomed
+- **Zoom** (Full page mode): pinch zooms around the fingers, 1× (fitted) to 4× (`MAX_ZOOM`);
+  pinching back to 1× fits it again. A zoomed
   page is dragged to move it, only until its edge meets the screen's (`PageGeometry.clamp`;
-  a side narrower than the screen stays centered). While zoomed, taps don't turn pages (the
-  top 15% still shows the overlay); only double-tap, pinch and drag work. Turning a page
+  a side narrower than the screen stays centered). While zoomed, side taps and swipes don't
+  turn pages (the middle column still shows the overlay; a double-tap still switches to Panels,
+  at the view under the finger); pinch and drag work. Turning a page
   always shows the next one fitted. The sharp piece (below) works in Panels mode too.
-- **Overlay** (top 15% tap; any tap on the page hides it): at the top, the theme's colors,
+- **Overlay** (a middle-column tap or a long press; a tap on the page hides it, a side tap
+  turning too): at the top, the theme's colors,
   back, the title, "Page 12 of 30", a slider (`LightTouchableProgressBar`, not drawn for a
   one-page comic), the FULL PAGE / PANELS bar, then the settings of the mode in use: in
   Panels "Panel margin ‹ None ›" and "Panel transition ‹ Smooth ›" (`StepperRow`), "Group small
@@ -930,8 +955,9 @@ waits a moment to be sure it isn't a double-tap.
   is kept.) Panel transition, Crop margins, Auto-advance (`comic_auto_advance`), Group small
   panels (`comic_group_panels`), Hide rest of page and Show whole page first / last stay one
   setting for every comic.
-- **Right to left** (manga): `pageTap(rightToLeft = true)` mirrors the tap zones (the right 30%
-  goes back); panels are read from the right in each row (`orderPanels` mirrors the page, runs
+- **Right to left** (manga): `pageTap(rightToLeft = true)` mirrors the side columns (the right
+  quarter goes back, the left quarter on; the middle is still the overlay) and
+  `pageSwipe(rightToLeft = true)` the swipes (a swipe right goes on, left goes back); panels are read from the right in each row (`orderPanels` mirrors the page, runs
   `readingOrder`, mirrors back; panels are stored left to right and ordered when shown, so a
   change of direction needs no new detection); a height-fitted spread opens at its right edge.
 - **Spreads**: `isSpreadPage` = the page set by hand, else (Spreads Auto) wider than tall. In

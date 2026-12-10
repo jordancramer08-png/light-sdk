@@ -73,6 +73,36 @@ fun enteringStep(stepCount: Int, forward: Boolean): Int = if (forward || stepCou
 fun firstViewStep(steps: List<Int>): Int = steps.indexOfFirst { it != WHOLE_PAGE }.coerceAtLeast(0)
 
 /**
+ * The view under the spot ([x], [y]) (in the same pixels as [views]): of the views holding it the
+ * smallest (a doubtful page's whole-page view holds every spot), else the nearest; null when
+ * there are no views.
+ */
+fun viewAt(views: List<PixelRect>, x: Float, y: Float): Int? {
+    if (views.isEmpty()) return null
+    val holding = views.indices.filter { views[it].holds(x, y) }
+    if (holding.isNotEmpty()) return holding.minBy { views[it].width.toLong() * views[it].height }
+    return views.indices.minBy { views[it].squaredDistanceTo(x, y) }
+}
+
+/**
+ * Double-tap into Panels mode: the step showing the view under the spot ([viewAt]), else the
+ * page's first view ([firstViewStep]).
+ */
+fun stepAt(steps: List<Int>, views: List<PixelRect>, x: Float, y: Float): Int {
+    val view = viewAt(views, x, y) ?: return firstViewStep(steps)
+    val step = steps.indexOf(view)
+    return if (step >= 0) step else firstViewStep(steps)
+}
+
+private fun PixelRect.holds(x: Float, y: Float): Boolean = x >= left && x < right && y >= top && y < bottom
+
+private fun PixelRect.squaredDistanceTo(x: Float, y: Float): Float {
+    val across = maxOf(left - x, 0f, x - right)
+    val down = maxOf(top - y, 0f, y - bottom)
+    return across * across + down * down
+}
+
+/**
  * What is saved for step [step] of [steps]: the view's number 1-based, 0 for the whole page
  * before the views (or a page with none), and one past the last view for the whole page after them.
  */

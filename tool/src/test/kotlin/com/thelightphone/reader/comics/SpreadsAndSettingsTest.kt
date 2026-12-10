@@ -51,13 +51,17 @@ class SpreadsAndSettingsTest {
     }
 
     @Test
-    fun doubleTapOnASpreadZoomsAtTheSpotTapped() {
+    fun aHeightFittedSpreadPansSidewaysSoASwipeDragsItInstead() {
         val start = spread.startZoom(forward = true)
-        val before = (540f - spread.pageLeft(start)) / spread.scale(start)
-        val zoomed = spread.doubleTap(start, 540f, 620f)
-        val after = (540f - spread.pageLeft(zoomed)) / spread.scale(zoomed)
-        assertTrue(zoomed.isZoomed)
-        assertEquals(before, after, 0.5f)
+        assertFalse(start.isZoomed)
+        assertTrue(spread.pansSideways(start))
+    }
+
+    @Test
+    fun aSpotOnATurnedSpreadMapsBackToThePage() {
+        // The turned picture's top-left corner is the page's top-right corner, as for regions.
+        assertEquals(3000f to 0f, rotatedSpotInPage(0f, 0f, pageWidth = 3000))
+        assertEquals(2800f to 100f, rotatedSpotInPage(100f, 200f, pageWidth = 3000))
     }
 
     @Test

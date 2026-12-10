@@ -6,7 +6,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -18,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -33,7 +40,9 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalDensity
@@ -74,19 +83,22 @@ import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.LightTouchableProgressBar
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Messages on the black page area are this gray in every theme. */
 private val PAGE_MESSAGE_COLOR = Color(0xFF9E9E9E)
 
 /**
- * The comic viewer (CLAUDE.md 12): one page at a time on a black screen, no bars. Tap right
- * to go on, left to go back, the top for the overlay (back, title, page number, slider,
- * FULL PAGE / PANELS, the mode's settings, Crop margins, Clean up scans, ADD TO LIST, DETAILS); a long press switches
- * Full page ↔ Panels. Full page: the page fitted (a spread as tall as the screen, or turned),
- * pinch or double-tap to zoom, drag to move. Panels: zoomed onto one view at a time, the rest
- * of the page black (Hide rest of page), the whole page before or after the views as a step of
- * its own (Show whole page first / last); double-tap shows the whole page until the next tap. Going on past the last page shows the
+ * The comic viewer (CLAUDE.md 12): one page at a time on a black screen, no bars. Three
+ * full-height columns: tap the right quarter (or swipe left) to go on, the left quarter (or swipe
+ * right) to go back, the middle for the overlay (back, title, page number, slider, FULL PAGE /
+ * PANELS, the mode's settings, Crop margins, Clean up scans, ADD TO LIST, DETAILS); a long press
+ * shows the overlay too. A double-tap switches Full page ↔ Panels with a short message, into the
+ * view under the finger. Full page: the page fitted (a spread as tall as the screen, or turned),
+ * pinch to zoom, drag to move. Panels: zoomed onto one view at a time, the rest of the page
+ * black (Hide rest of page), the whole page before or after the views as a step of its own
+ * (Show whole page first / last). Going on past the last page shows the
  * end card; its NEXT IN FOLDER hands the next comic or note back to the opener to open.
  */
 class ComicScreen(
@@ -129,6 +141,8 @@ class ComicScreen(
             }
             // Auto-advance: the next comic opens in place of this one, as NEXT IN FOLDER does.
             LaunchedEffect(state.advanceTo) { state.advanceTo?.let { goBack(it) } }
+            // A "Panels on / off" message still up doesn't follow the reader out of the comic.
+            DisposableEffect(Unit) { onDispose { ScreenMessage.dismissIfShown() } }
         }
     }
 
@@ -487,7 +501,7 @@ private class DrawnZoom {
 /**
  * The page, drawn at its zoom: the fitted picture, and over it the sharp picture of the
  * zoomed-in part once it's read, both through the Clean up scans color filter. A move to a
- * panel slides there (at the Panel transition speed) from where the page was last drawn. Taps, double-taps, long presses, pinches and drags go to
+ * panel slides there (at the Panel transition speed) from where the page was last drawn. Taps, double-taps, long presses, swipes, pinches and drags go to
  * [viewModel].
  */
 @Composable
@@ -507,14 +521,15 @@ private fun ComicPage(state: ComicViewState, viewModel: ComicViewModel, modifier
         modifier = modifier
             .onSizeChanged { viewModel.setScreenSize(it.width, it.height) }
             .pointerInput(Unit) {
-                detectTransformGestures { centroid, pan, zoom, _ ->
-                    viewModel.transform(centroid.x, centroid.y, pan.x, pan.y, zoom)
-                }
+                detectDragsAndPinches(
+                    onTransform = { centroid, pan, zoom -> viewModel.transform(centroid.x, centroid.y, pan.x, pan.y, zoom) },
+                    onSwipe = viewModel::swipe,
+                )
             }
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onDoubleTap = { viewModel.doubleTap(it.x, it.y) },
-                    onLongPress = { viewModel.switchMode() },
+                    onDoubleTap = { spot -> viewModel.doubleTap(spot.x, spot.y)?.let { ScreenMessage.show(modeMessage(it)) } },
+                    onLongPress = { viewModel.showOverlay() },
                     onTap = { viewModel.tap(it.x, it.y) },
                 )
             },
@@ -537,6 +552,51 @@ private fun ComicPage(state: ComicViewState, viewModel: ComicViewModel, modifier
         val hidden = (startHidden ?: screen).towards(target, progress.value)
         drawn.hidden = hidden.takeUnless { it.covers(size.width, size.height) }
         drawn.hidden?.let { drawOutsideBlack(it) }
+    }
+}
+
+/** What the double-tap's message says: the mode now in use, in plain words. */
+private fun modeMessage(mode: ComicReadingMode): String = when (mode) {
+    ComicReadingMode.PANELS -> "Panels on"
+    ComicReadingMode.FULL_PAGE -> "Panels off"
+}
+
+/**
+ * One finger or two. Two (a pinch) zoom and move the page as they go ([onTransform]); one that
+ * moves drags the page as it goes too (only a zoomed page or a wide spread moves), and when it
+ * lifts, its whole move goes to [onSwipe] ([ComicViewModel.swipe] decides whether that turns).
+ * A gesture that was ever a pinch is never a swipe. A finger that hasn't moved past the touch
+ * slop is left to the tap detector.
+ */
+private suspend fun PointerInputScope.detectDragsAndPinches(
+    onTransform: (centroid: Offset, pan: Offset, zoom: Float) -> Unit,
+    onSwipe: (dx: Float, dy: Float) -> Unit,
+) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        var pinched = false
+        var moving = false
+        var totalPan = Offset.Zero
+        var totalZoom = 1f
+        while (true) {
+            val event = awaitPointerEvent()
+            if (event.changes.any { it.isConsumed }) return@awaitEachGesture
+            if (event.changes.none { it.pressed }) break
+            if (event.changes.count { it.pressed } > 1) pinched = true
+            val zoom = event.calculateZoom()
+            val pan = event.calculatePan()
+            totalPan += pan
+            totalZoom *= zoom
+            if (!moving) {
+                val spread = abs(1 - totalZoom) * event.calculateCentroidSize(useCurrent = false)
+                moving = spread > viewConfiguration.touchSlop || totalPan.getDistance() > viewConfiguration.touchSlop
+            }
+            if (moving) {
+                if (zoom != 1f || pan != Offset.Zero) onTransform(event.calculateCentroid(useCurrent = false), pan, zoom)
+                event.changes.forEach { if (it.positionChanged()) it.consume() }
+            }
+        }
+        if (moving && !pinched) onSwipe(totalPan.x, totalPan.y)
     }
 }
 

@@ -11,17 +11,65 @@ class ComicViewTest {
     private val geometry = PageGeometry(1000, 2000, 1080, 1240)
 
     @Test
-    fun tapsTurnPagesOrShowTheOverlay() {
-        assertEquals(PageTap.TOGGLE_OVERLAY, pageTap(900f, 100f, 1080, 1240, zoomed = false))
-        assertEquals(PageTap.PREVIOUS, pageTap(200f, 600f, 1080, 1240, zoomed = false))
-        assertEquals(PageTap.NEXT, pageTap(700f, 600f, 1080, 1240, zoomed = false))
+    fun theScreenIsThreeColumns() {
+        // 1080 wide: the left quarter is x < 270, the right quarter x > 810, the middle between.
+        assertEquals(PageTap.PREVIOUS, pageTap(0f, 1080, zoomed = false))
+        assertEquals(PageTap.PREVIOUS, pageTap(269f, 1080, zoomed = false))
+        assertEquals(PageTap.TOGGLE_OVERLAY, pageTap(270f, 1080, zoomed = false))
+        assertEquals(PageTap.TOGGLE_OVERLAY, pageTap(540f, 1080, zoomed = false))
+        assertEquals(PageTap.TOGGLE_OVERLAY, pageTap(810f, 1080, zoomed = false))
+        assertEquals(PageTap.NEXT, pageTap(811f, 1080, zoomed = false))
+        assertEquals(PageTap.NEXT, pageTap(1079f, 1080, zoomed = false))
     }
 
     @Test
-    fun whileZoomedOnlyTheOverlayTapWorks() {
-        assertEquals(PageTap.NOTHING, pageTap(200f, 600f, 1080, 1240, zoomed = true))
-        assertEquals(PageTap.NOTHING, pageTap(700f, 600f, 1080, 1240, zoomed = true))
-        assertEquals(PageTap.TOGGLE_OVERLAY, pageTap(700f, 100f, 1080, 1240, zoomed = true))
+    fun theTopOfTheScreenIsNoLongerTheOverlay() {
+        // Only the x counts: a tap at the very top of the left or right column still turns.
+        assertEquals(PageTap.PREVIOUS, pageTap(100f, 1080, zoomed = false))
+        assertEquals(PageTap.NEXT, pageTap(1000f, 1080, zoomed = false))
+    }
+
+    @Test
+    fun whileZoomedOnlyTheMiddleColumnWorks() {
+        assertEquals(PageTap.NOTHING, pageTap(100f, 1080, zoomed = true))
+        assertEquals(PageTap.NOTHING, pageTap(1000f, 1080, zoomed = true))
+        assertEquals(PageTap.TOGGLE_OVERLAY, pageTap(540f, 1080, zoomed = true))
+    }
+
+    @Test
+    fun swipingLeftGoesOnAndRightGoesBack() {
+        assertEquals(PageTap.NEXT, pageSwipe(-300f, 20f, 1080))
+        assertEquals(PageTap.PREVIOUS, pageSwipe(300f, -20f, 1080))
+    }
+
+    @Test
+    fun shortOrUpAndDownSwipesDoNothing() {
+        // Under 8% of 1080 (86 px) sideways is too short.
+        assertEquals(PageTap.NOTHING, pageSwipe(-80f, 0f, 1080))
+        assertEquals(PageTap.NEXT, pageSwipe(-90f, 0f, 1080))
+        // Up or down, or a slant more up / down than 1.5 to 1 sideways.
+        assertEquals(PageTap.NOTHING, pageSwipe(0f, -500f, 1080))
+        assertEquals(PageTap.NOTHING, pageSwipe(0f, 500f, 1080))
+        assertEquals(PageTap.NOTHING, pageSwipe(-300f, -200f, 1080))
+        assertEquals(PageTap.NEXT, pageSwipe(-300f, -190f, 1080))
+    }
+
+    @Test
+    fun aSpotOnTheScreenMapsToThePicture() {
+        // Fitted, the 1000 × 2000 page is shown 620 wide from x = 230, at 0.62.
+        val (x, y) = geometry.pictureSpot(PageZoom(), 230f + 310f, 620f)
+        assertEquals(500f, x, 0.01f)
+        assertEquals(1000f, y, 0.01f)
+        // Zoomed 2× at the centre, the centre of the screen is still the page's centre.
+        val (zx, zy) = geometry.pictureSpot(PageZoom(2f), 540f, 620f)
+        assertEquals(500f, zx, 0.01f)
+        assertEquals(1000f, zy, 0.01f)
+    }
+
+    @Test
+    fun onlyAPageWiderThanTheScreenPansSideways() {
+        assertFalse(geometry.pansSideways(PageZoom()))
+        assertTrue(geometry.pansSideways(PageZoom(2f)))
     }
 
     @Test
@@ -61,16 +109,6 @@ class ComicViewTest {
         val moved = geometry.panBy(PageZoom(2f), 500f, -1000f)
         assertEquals(80f, moved.panX, 0.01f)
         assertEquals(-620f, moved.panY, 0.01f)
-    }
-
-    @Test
-    fun doubleTapZoomsInThenFitsAgain() {
-        val zoomed = geometry.doubleTap(PageZoom(), 540f, 620f)
-        assertEquals(DOUBLE_TAP_ZOOM, zoomed.zoom)
-        assertTrue(zoomed.isZoomed)
-        val fitted = geometry.doubleTap(zoomed, 100f, 100f)
-        assertEquals(PageZoom(), fitted)
-        assertFalse(fitted.isZoomed)
     }
 
     @Test

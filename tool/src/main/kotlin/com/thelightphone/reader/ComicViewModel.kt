@@ -431,6 +431,16 @@ class ComicViewModel(
         }
     }
 
+    /**
+     * From the page grid: opens page [index] (0-based) on its first step, as the slider does once
+     * the finger rests, and saves the place. The page shown already just stays.
+     */
+    fun jumpToPage(index: Int) {
+        sliderJob?.cancel()
+        _state.update { it.copy(sliderPage = null) }
+        goToPage(index) { steps -> enteringStep(steps.size, forward = true) }
+    }
+
     fun setPanelMargin(margin: PanelMargin) = changeSettings(_state.value.settings.copy(margin = margin), marginPicked = true)
 
     fun setRotateSpreads(rotate: Boolean) = changeSettings(_state.value.settings.copy(rotateSpreads = rotate))

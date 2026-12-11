@@ -133,6 +133,88 @@ class ComicStoreTest {
         assertEquals(listOf(2), pagesLookedAt) // not looked at again
     }
 
+    /** Saves a stand-in thumbnail (the byte [b]) for [page], as the grid does. */
+    private fun saveThumbnail(meta: ComicMeta, page: Int, b: Byte = 7): Boolean =
+        store.saveThumbnail(meta, page) { file -> file.writeBytes(byteArrayOf(b)); true }
+
+    @Test
+    fun keepsEachPagesThumbnailInTheComicsCacheFolder() {
+        addComic("a.cbz", "1.jpg" to byteArrayOf(1), "2.jpg" to byteArrayOf(2))
+        val meta = assertNotNull(store.prepared("a.cbz"))
+        val file = store.thumbnailFile(meta, 1)
+        assertEquals("0002.jpg", file.name)
+        assertEquals(store.coverFile(meta).parentFile, file.parentFile.parentFile)
+        assertFalse(file.exists()) // nothing is made until the grid shows it
+
+        assertTrue(saveThumbnail(meta, 1))
+        assertContentEquals(byteArrayOf(7), file.readBytes())
+        assertFalse(File(file.parentFile, "0002.jpg.tmp").exists())
+        // A failed write leaves nothing behind.
+        assertFalse(store.saveThumbnail(meta, 0) { false })
+        assertFalse(store.thumbnailFile(meta, 0).exists())
+        assertEquals(listOf("0002.jpg"), file.parentFile.list().orEmpty().toList())
+    }
+
+    @Test
+    fun aNewCacheVersionKeepsTheThumbnails() {
+        val path = "a.cbz"
+        addComic(path, "1.jpg" to byteArrayOf(1))
+        val meta = assertNotNull(store.prepared(path))
+        saveThumbnail(meta, 0)
+        val metaFile = File(store.coverFile(meta).parentFile, "meta.json")
+        metaFile.writeText(metaFile.readText().replace("\"version\":${ComicStore.COMIC_CACHE_VERSION}", "\"version\":1"))
+
+        val again = assertNotNull(store.prepared(path))
+        assertTrue(store.thumbnailFile(again, 0).isFile)
+    }
+
+    @Test
+    fun aChangedFileLosesItsThumbnails() {
+        val path = "a.cbz"
+        addComic(path, "1.jpg" to byteArrayOf(1))
+        val meta = assertNotNull(store.prepared(path))
+        saveThumbnail(meta, 0)
+        addComic(path, "1.jpg" to byteArrayOf(3), "2.jpg" to byteArrayOf(3))
+        File(comicsDir, path).setLastModified(File(comicsDir, path).lastModified() + 5_000)
+
+        // A thumbnail made from the old file isn't saved for the new one.
+        assertFalse(saveThumbnail(meta, 1))
+        val again = assertNotNull(store.prepared(path))
+        assertFalse(store.thumbnailFile(again, 0).exists())
+        assertFalse(store.thumbnailFile(again, 1).exists())
+    }
+
+    @Test
+    fun removingAComicRemovesItsThumbnails() {
+        addComic("x/a.cbz", "1.jpg" to byteArrayOf(1))
+        val meta = assertNotNull(store.prepared("x/a.cbz"))
+        saveThumbnail(meta, 0, b = 9)
+        val withThumbnail = store.removal("x/a.cbz").bytes
+        assertTrue(store.thumbnailFile(meta, 0).isFile)
+
+        assertTrue(store.remove("x/a.cbz"))
+        assertFalse(store.thumbnailFile(meta, 0).exists())
+        assertFalse(File(cacheDir, ComicStore.cacheId("x/a.cbz")).exists())
+        assertTrue(withThumbnail > 0)
+        // Nothing is saved for a comic that's gone.
+        assertFalse(saveThumbnail(meta, 0))
+    }
+
+    @Test
+    fun thumbnailsOfAnotherVersionAreDropped() {
+        addComic("a.cbz", "1.jpg" to byteArrayOf(1))
+        val meta = assertNotNull(store.prepared("a.cbz"))
+        saveThumbnail(meta, 0)
+        val folder = store.coverFile(meta).parentFile
+        File(folder, "thumbnails-0").mkdirs()
+        File(folder, "thumbnails-0/0001.jpg").writeBytes(byteArrayOf(1))
+
+        store.dropOldThumbnails(meta)
+        assertFalse(File(folder, "thumbnails-0").exists())
+        assertTrue(store.thumbnailFile(meta, 0).isFile)
+        assertTrue(File(folder, "meta.json").isFile)
+    }
+
     @Test
     fun aChangedFileLosesItsPanels() {
         val path = "a.cbz"

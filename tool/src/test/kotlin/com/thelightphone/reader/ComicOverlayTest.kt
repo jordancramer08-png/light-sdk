@@ -5,7 +5,9 @@ import com.thelightphone.reader.comics.ComicItemKind
 import com.thelightphone.reader.comics.ComicReadingMode
 import com.thelightphone.reader.comics.folderItems
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ComicOverlayTest {
@@ -28,6 +30,14 @@ class ComicOverlayTest {
         assertEquals("1 / 30", pageOfText(0, 30))
         assertEquals("12 / 30", pageOfText(11, 30))
         assertEquals("1 / 1", pageOfText(0, 1))
+    }
+
+    @Test
+    fun thePagesButtonShowsOnlyWhenThereIsAPageToPick() {
+        assertFalse(showsPagesButton(0))
+        assertFalse(showsPagesButton(1))
+        assertTrue(showsPagesButton(2))
+        assertTrue(showsPagesButton(600))
     }
 
     @Test

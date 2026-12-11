@@ -49,3 +49,19 @@ Things to check on the phone after installing. One section per phase of the Marv
 10. Open a folder that holds only other folders. If you've read something inside it, the header should show that comic and say how many folders it holds; if not, there should be no header and no button.
 11. Open a comic, tap the middle, tap ⋯, then DETAILS. A large cover (the comic's first page) should sit at the top, with the title under it. The page should not jump when it opens. Try this in the Light and Sepia themes too.
 12. Check that the Books section still looks as it did: book rows the old size, book covers unchanged, and Book Details' cover unchanged.
+
+## Phase 5 - All Pages grid
+
+1. Open a normal comic (about 20 to 40 pages) partway through, tap the middle of the page, and look at the bottom bar. Above the rewind / "12 / 30" / fast-forward row there should be the word PAGES at the left, with the slider beside it. Drag the slider: it should still work as before.
+2. Tap PAGES. A screen titled "Pages" should open with a back arrow, showing the pages three to a row with the page number under each. The row with the page you were on should be at the top.
+3. The page you were on should have an outline round it and say "12 · Now" (with its real number) under it. Check that the word "Now" is there, not just a different color. Try it in the Dark, Light and Sepia themes: the outline and the word should be easy to see in each.
+4. Pages not ready yet should show a plain block with the page number in it, then fill in with the picture one by one, the ones on screen first.
+5. Tap a page a few pages ahead. The grid should close, that page should open (in Panels mode on its first panel), and the overlay should be gone. Close the comic and open it again: it should open on that page.
+6. Open PAGES again and press back without tapping a page: you should be on the same page and panel as before.
+7. Open PAGES on the same comic a second time: the pictures you already saw should appear almost at once instead of filling in one by one.
+8. Open PAGES and tap the page marked "Now": the grid should close and you should stay on the same page.
+9. A comic that has only one page should show no PAGES word and no slider.
+10. In a right-to-left (manga) series, the grid should still show the pages in number order, left to right.
+11. Open a very large comic (500 pages or more). Open PAGES: it should open quickly on your page. Scroll fast all the way to the end and back to the top. Scrolling should stay smooth, every row should show a block with its number or a picture, and the pictures should fill in where you stop. Then tap a page in the middle, close the grid, and turn pages for a while in both Panels and Full page mode: turns should feel as quick as before you opened the grid.
+12. Leave the grid while pictures are still filling in, and turn pages straight away: turns should not be slow.
+13. Removing a comic also removes its thumbnails: open PAGES on a comic you can send again and scroll so some pictures are made. Close the grid, open ⋯, DETAILS, REMOVE FROM PHONE, REMOVE. Send the comic again and open PAGES: the pages should fill in one by one again (made fresh, not left over from before).

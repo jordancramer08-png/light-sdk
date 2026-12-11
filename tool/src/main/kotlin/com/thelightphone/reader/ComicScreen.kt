@@ -89,8 +89,8 @@ private val PAGE_MESSAGE_COLOR = Color(0xFF9E9E9E)
  * The comic viewer (CLAUDE.md 12): one page at a time on a black screen, no bars. Three
  * full-height columns: tap the right quarter (or swipe left) to go on, the left quarter (or swipe
  * right) to go back, the middle for the overlay (a top bar with back, the title, the mode button
- * and ⋯ for the settings screen; a bottom panel with the slider, previous comic, "12 / 30" and
- * next comic); a long press shows the overlay too. A double-tap switches Full page ↔ Panels with a short message, into the
+ * and ⋯ for the settings screen; a bottom panel with PAGES for the page grid, the slider,
+ * previous comic, "12 / 30" and next comic); a long press shows the overlay too. A double-tap switches Full page ↔ Panels with a short message, into the
  * view under the finger. Full page: the page fitted (a spread as tall as the screen, or turned),
  * pinch to zoom, drag to move. Panels: zoomed onto one view at a time, the rest of the page
  * black (Hide rest of page), the whole page before or after the views as a step of its own
@@ -144,7 +144,7 @@ class ComicScreen(
 
     /**
      * The overlay floats over the page: a slim top bar (back, the title, the mode button, ⋯ for
-     * the settings) and a bottom panel (the page slider; previous comic, "12 / 30", next comic).
+     * the settings) and a bottom panel (PAGES and the page slider; previous comic, "12 / 30", next comic).
      * The space between the two takes nothing itself, so a tap there reaches the page (which
      * hides the overlay).
      */
@@ -209,8 +209,8 @@ class ComicScreen(
     }
 
     /**
-     * The page slider (not drawn for a one-page comic), then the previous comic button, "12 / 30"
-     * and the next comic button. A button is left out while there's nothing that way (or it's
+     * PAGES (opens the page grid) and the page slider beside it (neither drawn for a one-page
+     * comic), then the previous comic button, "12 / 30" and the next comic button. A button is left out while there's nothing that way (or it's
      * still being looked for), so its absence says so, never a lighter tone alone. They open the
      * comic or note before or after this one in its folder, in this one's place.
      */
@@ -224,16 +224,32 @@ class ComicScreen(
                 // Taps on the panel stay on it instead of reaching the page.
                 .pointerInput(Unit) { detectTapGestures { } },
         ) {
-            if (viewModel.pageCount > 1) {
-                LightTouchableProgressBar(
-                    colors = colors,
-                    progress = sliderFraction(state.shownPageNumber, viewModel.pageCount),
-                    onValueChange = viewModel::jumpToFraction,
+            if (showsPagesButton(viewModel.pageCount)) {
+                // PAGES (the page grid) at the left, the slider beside it: the bottom bar has no room left.
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 1.5f.gridUnitsAsDp())
-                        .padding(top = 1f.gridUnitsAsDp()),
-                )
+                        .padding(start = 0.5f.gridUnitsAsDp(), end = 1.5f.gridUnitsAsDp())
+                        .padding(top = 0.5f.gridUnitsAsDp()),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LightText(
+                        text = "PAGES",
+                        variant = LightTextVariant.Fine,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .lightClickable { openPageGrid(state) }
+                            .padding(horizontal = 0.75f.gridUnitsAsDp(), vertical = 0.75f.gridUnitsAsDp()),
+                    )
+                    LightTouchableProgressBar(
+                        colors = colors,
+                        progress = sliderFraction(state.shownPageNumber, viewModel.pageCount),
+                        onValueChange = viewModel::jumpToFraction,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 0.5f.gridUnitsAsDp()),
+                    )
+                }
             }
             LightBottomBar(
                 items = listOf(
@@ -291,6 +307,18 @@ class ComicScreen(
                 ),
             )
         }
+    }
+
+    /**
+     * PAGES: the page grid, marking the page shown now. The page picked there opens as a slider
+     * jump does (and the place is saved); back from the grid leaves the comic where it was.
+     */
+    private fun openPageGrid(state: ComicViewState) {
+        viewModel.hideOverlay()
+        navigateTo(
+            screenFactory = { PageGridScreen(it, meta, state.pageIndex) },
+            resultCallback = { page -> viewModel.jumpToPage(page) },
+        )
     }
 
     /** ⋯: the comic's settings, with ADD TO LIST and DETAILS. Removed from there, the comic closes too. */

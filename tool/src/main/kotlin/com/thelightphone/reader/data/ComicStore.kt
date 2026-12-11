@@ -1,6 +1,9 @@
 package com.thelightphone.reader.data
 
 import com.thelightphone.reader.RemovalSummary
+import com.thelightphone.reader.isOtherThumbnailFolder
+import com.thelightphone.reader.thumbnailFileName
+import com.thelightphone.reader.thumbnailFolderName
 import com.thelightphone.reader.comics.ComicDetails
 import com.thelightphone.reader.comics.ComicFolderItem
 import com.thelightphone.reader.comics.ComicItemKind
@@ -28,9 +31,11 @@ import java.security.MessageDigest
  * Each comic is read once — its page list, and its first page as a row cover — and cached
  * in `<filesDir>/comic-library/<id>/` (`meta.json`, `cover-row.jpg`); `<id>` comes from the
  * comic's path. A page's panels are looked for the first time they're asked for and kept in
- * the same folder (`panels.json`). A comic is read again when its size or modified time changes, or when
- * [COMIC_CACHE_VERSION] is bumped (then the panels already found are kept: they don't depend
- * on it). [removeOrphans] deletes cache folders whose comic is gone.
+ * the same folder (`panels.json`), and the page grid's thumbnails the first time they're shown
+ * (`thumbnails-<version>/0001.jpg`, …). A comic is read again when its size or modified time
+ * changes (everything in its folder goes), or when [COMIC_CACHE_VERSION] is bumped (then the
+ * panels and thumbnails already made are kept: they don't depend on it). [removeOrphans]
+ * deletes cache folders whose comic is gone.
  *
  * Everything here reads files, so call it from `Dispatchers.IO`. Preparing and clearing
  * orphans share one lock across every ComicStore (each screen has its own), so only one
@@ -154,6 +159,43 @@ class ComicStore(
         return comicDetails(sidecar, comicInfo, file.name, meta.pageCount)
     }
 
+    // --- the page grid's thumbnails -------------------------------------------------------
+
+    /** Where page [pageIndex]'s thumbnail is kept. Missing until the grid has shown it. Only a path: nothing is read. */
+    fun thumbnailFile(meta: ComicMeta, pageIndex: Int): File =
+        File(File(cacheFolder(meta.path), thumbnailFolderName()), thumbnailFileName(pageIndex))
+
+    /**
+     * Keeps page [pageIndex]'s thumbnail: [write] writes it into the file it's given (a temporary
+     * one, moved into place once written). Nothing is kept when the comic changed or its cache
+     * went meanwhile, or [write] fails. False when nothing was kept.
+     */
+    fun saveThumbnail(meta: ComicMeta, pageIndex: Int, write: (File) -> Boolean): Boolean = synchronized(LOCK) {
+        if (!isCurrent(meta)) return false
+        val target = thumbnailFile(meta, pageIndex)
+        val folder = target.parentFile ?: return false
+        folder.mkdirs()
+        val temp = File(folder, target.name + ".tmp")
+        val written = try {
+            write(temp)
+        } catch (e: Exception) {
+            false
+        }
+        if (!written) {
+            temp.delete()
+            return false
+        }
+        Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        true
+    }
+
+    /** Deletes the comic's thumbnails made by another version of the grid ([isOtherThumbnailFolder]). */
+    fun dropOldThumbnails(meta: ComicMeta) = synchronized(LOCK) {
+        cacheFolder(meta.path).listFiles { f -> f.isDirectory && isOtherThumbnailFolder(f.name) }
+            .orEmpty()
+            .forEach { it.deleteRecursively() }
+    }
+
     // --- removing -----------------------------------------------------------------------
 
     /**
@@ -232,7 +274,7 @@ class ComicStore(
         if (!file.isFile) return null
         val stamp = stampOf(file)
         val folder = cacheFolder(path)
-        clearCacheFolder(folder, keepPanels = onlyVersionChanged(readMeta(folder), path, stamp))
+        clearCacheFolder(folder, keepPageData = onlyVersionChanged(readMeta(folder), path, stamp))
         folder.mkdirs()
         val pages = try {
             readComicPages(file)
@@ -247,18 +289,20 @@ class ComicStore(
 
     /**
      * True when the cached comic is this very file and only [COMIC_CACHE_VERSION] moved on: its
-     * panels (in page pixels, keyed by page name, with their own version) still fit.
+     * panels (in page pixels, keyed by page name, with their own version) and its thumbnails (one
+     * per page, with their own version) still fit.
      */
     private fun onlyVersionChanged(old: ComicMeta?, path: String, stamp: ComicStamp): Boolean =
         old != null && old.path == path && old.source.size == stamp.size && old.source.modified == stamp.modified
 
-    /** Empties a comic's cache folder, all but panels.json when [keepPanels]. */
-    private fun clearCacheFolder(folder: File, keepPanels: Boolean) {
-        if (!keepPanels) {
+    /** Empties a comic's cache folder, all but panels.json and the thumbnails when [keepPageData]. */
+    private fun clearCacheFolder(folder: File, keepPageData: Boolean) {
+        if (!keepPageData) {
             folder.deleteRecursively()
             return
         }
-        folder.listFiles().orEmpty().filter { it.name != PANELS_FILE }.forEach { it.deleteRecursively() }
+        val kept = setOf(PANELS_FILE, thumbnailFolderName())
+        folder.listFiles().orEmpty().filter { it.name !in kept }.forEach { it.deleteRecursively() }
     }
 
     /** A first page that can't be read (or is too big to decode) just leaves the comic without a cover. */

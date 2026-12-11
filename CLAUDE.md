@@ -86,7 +86,7 @@ Note), Folder, Name; shows the chosen ones, asks "Remove these 3 books, 12 comic
 note? (Y/N)", deletes them with `run-as … rm`, removes comics folders left empty
 (`rmdir`, deepest first), then lists the books left and counts the comics. It deletes only
 those files: the app drops the book's `library/<slug>/` cache on its next scan (§6) and a
-comic's `comic-library/<id>/` on the next launch (§12), and saved places, reading lists and
+comic's `comic-library/<id>/` (its page grid thumbnails included) on the next launch (§12), and saved places, reading lists and
 reading status (keyed by slug) are kept, so anything sent again opens where Jordan stopped
 and is back in its lists.
 
@@ -154,8 +154,11 @@ reader/
                         removalBytes / remove (Remove from phone), isOnPhone
     ComicStore.kt       lists shared/comics/ folders, caches each comic's page list + row cover,
                         and each page's panels once looked for (panels); details (Comic Details);
-                        firstPageBytes (Comic Details' large cover); removal / remove (a comic,
+                        firstPageBytes (Comic Details' large cover); the page grid's thumbnails
+                        (thumbnailFile, saveThumbnail, dropOldThumbnails); removal / remove (a comic,
                         note or whole folder)
+    ComicThumbnails.kt  a page's bytes → its grid thumbnail (inSampleSize, then scaled down, RGB_565),
+                        saved / read back as JPEG (phone only)
     FileSizes.kt        bytesUnder: a file's or a folder's bytes
     ComicMeta.kt        cached comic meta.json model (kotlinx-serialization)
     ComicPanels.kt      cached panels.json model: ComicPanels, PagePanels (panels, crop, levels),
@@ -240,7 +243,14 @@ reader/
   ComicSettingsScreen.kt  the viewer's settings, opened from ⋯ in the overlay (changes go straight to the
                         open comic's ComicViewModel), with ADD TO LIST and DETAILS
   ComicOverlay.kt       the overlay's words and neighbours: pageOfText ("12 / 30"), modeButtonLabel,
-                        otherMode, itemsBefore, neighbourInFolder (pure Kotlin, unit-tested)
+                        otherMode, showsPagesButton, itemsBefore, neighbourInFolder (pure Kotlin, unit-tested)
+  PageGrid.kt           the page grid's logic: rows of 3 (gridRowCount, pagesInGridRow, gridOpeningRow),
+                        the page marked "Now" (gridPageLabel), what to make next (thumbnailOrder,
+                        nextThumbnail), what to drop from memory (thumbnailsToDrop), file names
+                        (pure Kotlin, unit-tested; kept out of comics/ so the PC tool doesn't compile it)
+  PageGridScreen.kt     the page grid screen, opened by PAGES in the viewer's overlay
+  PageGridViewModel.kt  the grid's thumbnails: read or made one at a time for the rows on screen,
+                        a few kept in memory, the queue stopped when the grid closes
   ScreenMessage.kt      the short message near the bottom ("Panels on"), shown through the SDK's LightModalManager
 tool/schemas/           Room's saved schema for each database version (checked in)
 ```
@@ -733,7 +743,8 @@ cropped to fill, JPEG 85, about 20–40 KB) — into `<filesDir>/comic-library/<
 = the first 16 hex digits of the path's SHA-1. It's read again when the size or modified time
 changes or `COMIC_CACHE_VERSION` is bumped (now 2: the larger row cover replaced the old
 150 × 225 `cover-small.png`). When only the version moved on (same file), the comic's
-`panels.json` is kept, so its pages aren't looked at again; a changed file loses it. A CBZ that isn't a readable zip, or has no pictures, is cached
+`panels.json` and its page grid thumbnails (`thumbnails-<N>/`, "Page grid" below) are kept, so its
+pages aren't looked at or made small again; a changed file loses them (the whole folder goes). A CBZ that isn't a readable zip, or has no pictures, is cached
 as a problem ("Can't open", not tappable). Cache folders whose comic is gone are deleted once
 per launch (`removeOrphans`). Preparing and the orphan sweep share one lock across every
 `ComicStore`. Pages (`comicPages`): entries ending .jpg .jpeg .png .gif .webp .bmp, not in
@@ -920,8 +931,9 @@ overlay's top bar (it reads PANELS or FULL PAGE, the mode in use) or by a double
     the mode in use; tapping it switches to the other (`switchMode`, the same as the old bar:
     into Panels, the page's first view) and the word changes — and ⋯ (`ELLIPSES`), which hides
     the overlay and opens **ComicSettingsScreen**.
-  - **Bottom panel**: the page slider (`LightTouchableProgressBar`, not drawn for a one-page
-    comic), then a `LightBottomBar`: the rewind icon (`REWIND`, previous comic) at the left, "12 / 30"
+  - **Bottom panel**: a row with **PAGES** (a word button at the left, opens the page grid,
+    "Page grid" below) and the page slider beside it (`LightTouchableProgressBar`; neither is
+    drawn for a one-page comic, `showsPagesButton`), then a `LightBottomBar`: the rewind icon (`REWIND`, previous comic) at the left, "12 / 30"
     (`pageOfText`; the slider's page while it's dragged) in the middle, the fast-forward icon
     (`FAST_FORWARD`, next comic) at the right. They open the nearest
     comic that can open, or note, before / after this one in its folder (`neighbourInFolder`:
@@ -930,6 +942,44 @@ overlay's top bar (it reads PANELS or FULL PAGE, the mode in use) or by a double
     looked for once (`findNeighbours`, off the main thread; a comic not read yet is read then)
     the first time the overlay opens or the last page shows. A button is left out while there's
     nothing that way or it isn't known yet: its absence says so, not a lighter tone.
+- **Page grid** (Marvel study phase 5, gap #12; `PageGridScreen`, `PageGridViewModel`,
+  `PageGrid.kt`): PAGES in the overlay hides the overlay and opens it. Top bar back, "Pages".
+  Every page as a thumbnail, three to a row (`GRID_COLUMNS`), in page order left to right
+  (the study says nothing about the grid and reading direction, so a right-to-left series is
+  in page order too), the page number under each (Detail, lighter). The page being read is
+  outlined in the accent (0.2 grid units) and labelled "12 · Now" in the accent
+  (`gridPageLabel`): a shape and a word, not only the color. It opens with that page's row at
+  the top (`gridOpeningRow`). Tapping a page closes the grid and hands its index back
+  (`goBack(Int)`); the viewer opens it on its first step and saves the place, exactly as a
+  slider jump (`ComicViewModel.jumpToPage`); the page shown already just stays. Back leaves
+  the comic as it was.
+  - **Rows**: a `LightLazyScrollView` of 11-unit `UniformRow`s (no divider), each holding 3
+    cells (a short last row keeps its columns); the thumbnail is fitted in an 8-unit-tall box
+    the width of its column, keeping its shape. A thumbnail not ready (or a page that can't be
+    read) is the plain placeholder block, page-shaped (2:3), with the page number.
+  - **Making thumbnails**: only when the grid is open, and only what's on screen: whenever the
+    rows on screen change (`snapshotFlow` on the list), the wanted pages are those rows top to
+    bottom, then 2 rows below (`GRID_ROWS_AHEAD`), then 1 above (`GRID_ROWS_BEHIND`)
+    (`thumbnailOrder`). One worker takes the first not done (`nextThumbnail`), one at a time on
+    its own one-thread dispatcher: the saved file if there is one, else the page read through
+    the grid's own `OpenComic`, decoded with a power-of-2 `inSampleSize` that keeps it at least
+    the thumbnail's size (never the full page) in RGB_565, scaled down to fit 280 × 320 px
+    (`THUMBNAIL_WIDTH_PX` / `THUMBNAIL_HEIGHT_PX`; `ComicThumbnails.make`), and saved as JPEG
+    80 (about 10–20 KB). A page that fails isn't tried again while the grid is open. At most 36
+    thumbnails are kept in memory (`MAX_THUMBNAILS_IN_MEMORY`, about 5 MB); past that the oldest
+    not wanted now go first (`thumbnailsToDrop`). Leaving the grid (or the app pausing it)
+    cancels the queue (a thumbnail being made finishes and is saved); the grid's CBZ is closed
+    when it goes. The viewer turns no pages while the grid is up, so page turns never wait on it.
+  - **On disk**: `comic-library/<id>/thumbnails-<THUMBNAIL_VERSION>/0001.jpg`, `0002.jpg`, …
+    (`thumbnailFolderName`, `thumbnailFileName`: page number, 1-based, 4 digits), written to a
+    temp file then moved, and only while the comic is still the one the grid opened
+    (`ComicStore.saveThumbnail`). `THUMBNAIL_VERSION` (now 1) is separate from
+    `COMIC_CACHE_VERSION` (still 2: nothing in meta.json or the row cover changed, and
+    thumbnails are made only when the grid opens): bump it when thumbnails change; a comic's
+    folders of other versions are deleted when its grid next opens (`dropOldThumbnails`). A
+    `COMIC_CACHE_VERSION` bump keeps them (like panels.json); a changed comic file, Remove from
+    phone (`ComicStore.remove`, also counted in its size) and the orphan sweep delete them with
+    the cache folder.
 - **ComicSettingsScreen** (top bar back, "Comic Settings"): every setting, whatever the mode in
   use, in a `LightScrollView` of `OnOffRow` / `StepperRow` rows under lighter headings:
   "This page" (Panels on this page, Two-page spread), "This series" (Direction ‹ ›, Spreads ‹ ›,

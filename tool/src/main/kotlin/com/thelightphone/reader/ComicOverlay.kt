@@ -13,6 +13,9 @@ import com.thelightphone.reader.comics.itemsAfter
 /** "12 / 30": the page shown ([pageIndex], 0-based) out of [pageCount], for the overlay's bottom bar. */
 fun pageOfText(pageIndex: Int, pageCount: Int): String = "${pageIndex + 1} / $pageCount"
 
+/** The PAGES button (the page grid) shows only when there's more than one page to pick from, as the slider does. */
+fun showsPagesButton(pageCount: Int): Boolean = pageCount > 1
+
 /** The top bar's mode button names the mode in use: tapping it switches to the other one. */
 fun modeButtonLabel(mode: ComicReadingMode): String = when (mode) {
     ComicReadingMode.PANELS -> "PANELS"

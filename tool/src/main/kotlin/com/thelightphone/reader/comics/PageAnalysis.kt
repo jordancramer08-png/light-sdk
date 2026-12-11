@@ -15,7 +15,9 @@ package com.thelightphone.reader.comics
  * 5. a contents / credits layout ([looksLikeFurnitureLayout]) or a text page
  *    ([isMostlyTextOutside]) is kept whole;
  * 6. each panel is scored ([panelDoubts]); a doubtful page is looked at again on a bigger picture
- *    ([larger], the second look), and kept whole when it's still doubtful.
+ *    ([larger], the second look), and kept whole when it's still doubtful;
+ * 7. a page left with no panels (and not doubtful) on a plain background is cut into sections
+ *    ([findSections]), and the speech balloons inside each panel are found ([findBalloons]).
  */
 
 /** Which detector found a page's panels. */
@@ -27,6 +29,8 @@ enum class PanelMethod { REGIONS, XY_CUT, BORDERS, NONE }
  * panels were split along; [candidates] is what the region detector found when nothing was
  * reliable (only for the PC report). [note] says why a page was kept whole after a split was
  * found ("page furniture", "text page", "doubtful") or that the second look found the panels.
+ * [sections]: a page with no panels cut into bands of content, top to bottom ([findSections]).
+ * [balloons]: the speech balloons inside each of [panelsToStep], in the same order.
  */
 class PageLook(
     val crop: PixelRect,
@@ -36,6 +40,8 @@ class PageLook(
     val gutter: Int,
     val candidates: List<PixelRect>,
     val note: String = "",
+    val sections: List<PixelRect> = emptyList(),
+    val balloons: List<List<PixelRect>> = emptyList(),
 )
 
 /** The detector wasn't sure of this page's panels: it's kept whole, and its [PageLook.candidates] are what it found. */
@@ -43,6 +49,9 @@ val PageLook.doubtful: Boolean get() = note == "doubtful"
 
 /** The panels Panels mode steps through: those found, or on a doubtful page what was found (shown after the whole page). */
 val PageLook.panelsToStep: List<PixelRect> get() = if (doubtful) candidates else panels
+
+/** What Panels mode steps through on this page: its panels ([panelsToStep]), else its [PageLook.sections]. */
+val PageLook.viewBoxes: List<PixelRect> get() = panelsToStep.ifEmpty { sections }
 
 /** The second look is at this many pixels on the page's long side. */
 const val SECOND_LOOK_LONG_SIDE = 1600
@@ -62,23 +71,50 @@ fun analysePage(
     larger: (() -> ColorImage?)? = null,
 ): PageLook {
     val first = lookOnce(image, pageWidth, pageHeight, tuning, cropTuning)
-    if (!first.doubtful) return first.look
+    if (!first.doubtful) return first.withBalloons(first.look, pageWidth, pageHeight)
     val bigger = larger?.invoke()
     if (bigger != null && bigger.width > image.width) {
         val second = lookOnce(bigger, pageWidth, pageHeight, tuning, cropTuning)
-        if (second.look.panels.isNotEmpty() && !second.doubtful) return second.look.with(note = "second look")
+        if (second.look.panels.isNotEmpty() && !second.doubtful) return second.withBalloons(second.look.with(note = "second look"), pageWidth, pageHeight)
     }
-    return first.look.with(panels = emptyList(), method = PanelMethod.NONE, note = "doubtful", candidates = first.look.panels)
+    val doubtful = first.look.with(panels = emptyList(), method = PanelMethod.NONE, note = "doubtful", candidates = first.look.panels)
+    return first.withBalloons(doubtful, pageWidth, pageHeight)
 }
 
-private class Look(val look: PageLook, val doubtful: Boolean)
+/** One look at the page: what was found, whether it's doubtful, and the leveled gray picture it was found on. */
+private class Look(val look: PageLook, val doubtful: Boolean, val gray: GrayImage) {
+    /** [result] with the balloons of each of its panels to step through, found on [gray]. */
+    fun withBalloons(result: PageLook, pageWidth: Int, pageHeight: Int): PageLook {
+        val panels = result.panelsToStep
+        if (panels.isEmpty()) return result
+        val balloons = panels.map { panel ->
+            findBalloons(gray, rectToSmall(panel, pageWidth, pageHeight, gray.width, gray.height))
+                .map { rectToPage(it, gray.width, gray.height, pageWidth, pageHeight) }
+        }
+        return result.with(balloons = balloons)
+    }
+}
+
+/** A rectangle of the page's own pixels on a small picture of it ([width] × [height]), rounded inward. */
+private fun rectToSmall(rect: PixelRect, pageWidth: Int, pageHeight: Int, width: Int, height: Int): PixelRect {
+    val sx = width.toDouble() / pageWidth
+    val sy = height.toDouble() / pageHeight
+    return PixelRect(
+        kotlin.math.ceil(rect.left * sx).toInt().coerceIn(0, width),
+        kotlin.math.ceil(rect.top * sy).toInt().coerceIn(0, height),
+        kotlin.math.floor(rect.right * sx).toInt().coerceIn(0, width),
+        kotlin.math.floor(rect.bottom * sy).toInt().coerceIn(0, height),
+    )
+}
 
 private fun PageLook.with(
     panels: List<PixelRect> = this.panels,
     method: PanelMethod = this.method,
     note: String = this.note,
     candidates: List<PixelRect> = this.candidates,
-) = PageLook(crop, levels, panels, method, gutter, candidates, note)
+    sections: List<PixelRect> = this.sections,
+    balloons: List<List<PixelRect>> = this.balloons,
+) = PageLook(crop, levels, panels, method, gutter, candidates, note, sections, balloons)
 
 private fun lookOnce(image: ColorImage, pageWidth: Int, pageHeight: Int, tuning: PanelTuning, cropTuning: CropTuning): Look {
     val cropSmall = findCrop(image.gray(), cropTuning)
@@ -91,6 +127,8 @@ private fun lookOnce(image: ColorImage, pageWidth: Int, pageHeight: Int, tuning:
         rectToPage(it.movedBy(cropSmall.left, cropSmall.top), image.width, image.height, pageWidth, pageHeight)
     }
     val crop = rectToPage(cropSmall, image.width, image.height, pageWidth, pageHeight)
+    /** A page kept whole: cut into sections when it can be. */
+    fun sectionsOf() = toPage(findSections(content, gutterLevel(leveled, tuning)))
 
     /** A reliable split, checked for page furniture and scored. */
     fun found(panels: List<PixelRect>, method: PanelMethod, gutter: Int): Look {
@@ -100,8 +138,10 @@ private fun lookOnce(image: ColorImage, pageWidth: Int, pageHeight: Int, tuning:
             isMostlyTextOutside(panels, mask) -> "text page"
             else -> null
         }
-        if (whole != null) return Look(PageLook(crop, levels, emptyList(), PanelMethod.NONE, gutter, toPage(panels), whole), doubtful = false)
-        return Look(PageLook(crop, levels, toPage(panels), method, gutter, emptyList()), isDoubtful(panels, mask, tuning))
+        if (whole != null) {
+            return Look(PageLook(crop, levels, emptyList(), PanelMethod.NONE, gutter, toPage(panels), whole, sectionsOf()), doubtful = false, leveled)
+        }
+        return Look(PageLook(crop, levels, toPage(panels), method, gutter, emptyList()), isDoubtful(panels, mask, tuning), leveled)
     }
 
     val regionTries = gutters.map { it to findRegionPanels(content, it, tuning) }
@@ -116,8 +156,8 @@ private fun lookOnce(image: ColorImage, pageWidth: Int, pageHeight: Int, tuning:
         val pieces = cutPanels(content, gutter, tuning, borders = true)
         if (isReliableSplit(pieces, content, tuning) && tilesItsArea(pieces)) return found(pieces, PanelMethod.BORDERS, gutter)
     }
-    val none = PageLook(crop, levels, emptyList(), PanelMethod.NONE, gutters.first(), toPage(regionTries.first().second))
-    return Look(none, doubtful = false)
+    val none = PageLook(crop, levels, emptyList(), PanelMethod.NONE, gutters.first(), toPage(regionTries.first().second), sections = sectionsOf())
+    return Look(none, doubtful = false, leveled)
 }
 
 /**

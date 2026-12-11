@@ -15,6 +15,7 @@ import com.thelightphone.reader.comics.cropWithinPage
 import com.thelightphone.reader.comics.doubtful
 import com.thelightphone.reader.comics.panelInk
 import com.thelightphone.reader.comics.panelsToStep
+import com.thelightphone.reader.comics.viewBoxes
 import com.thelightphone.reader.comics.fittedSize
 import com.thelightphone.reader.comics.shrinkColorToLongSide
 import java.io.IOException
@@ -128,8 +129,10 @@ object ComicPageImages {
         val look = analysePage(small, width, height, larger = { decodeForAnalysis(bytes, width, height, SECOND_LOOK_LONG_SIDE) })
         val crop = look.crop.takeUnless { it == PixelRect(0, 0, width, height) }
         val gray = small.gray()
-        val panels = look.panelsToStep.map { PanelBox.of(it, panelInk(gray, width, height, it)) }
-        return PagePanels(width, height, panels, crop?.let { PanelBox.of(it) }, LevelsBox.of(look.levels), look.doubtful)
+        val boxes = look.viewBoxes
+        val panels = boxes.mapIndexed { i, box -> PanelBox.of(box, panelInk(gray, width, height, box), look.balloons.getOrNull(i).orEmpty()) }
+        val sections = look.panelsToStep.isEmpty() && look.sections.isNotEmpty()
+        return PagePanels(width, height, panels, crop?.let { PanelBox.of(it) }, LevelsBox.of(look.levels), look.doubtful, sections)
     }
 
     /** The page decoded small (a power-of-2 sample keeping at least [longSide] px), then shrunk to [longSide]. */

@@ -134,6 +134,25 @@ class ComicToolTest {
     }
 
     @Test
+    fun thePanelsFileCarriesBalloonsAndSections() {
+        val file = PanelsFile(
+            fileSize = 1,
+            cropped = false,
+            cleaned = false,
+            pages = linkedMapOf(
+                "1.jpg" to PanelsFile.PageEntry(
+                    100, 200, listOf(PixelRect(0, 0, 100, 90)), null, null,
+                    ink = listOf(listOf(1, 2)), balloons = listOf(listOf(PixelRect(10, 10, 40, 30))),
+                ),
+                "2.jpg" to PanelsFile.PageEntry(100, 200, listOf(PixelRect(0, 0, 100, 60), PixelRect(0, 100, 100, 190)), null, null, sections = true),
+            ),
+        ).toJson()
+        assertTrue(file.contains("{\"left\":0,\"top\":0,\"right\":100,\"bottom\":90,\"ink\":[1,2],\"balloons\":[{\"left\":10,\"top\":10,\"right\":40,\"bottom\":30}]}"), file)
+        assertTrue(file.contains("\"levels\":null,\"sections\":true}"), file)
+        assertTrue(PanelsFile.TOOL_VERSION >= 4)
+    }
+
+    @Test
     fun samplesAreSpreadThroughTheComic() {
         assertEquals(listOf(1, 15, 24), samplePageNumbers(30))
         assertEquals(listOf(0, 1), samplePageNumbers(2))

@@ -22,7 +22,8 @@ data class ComicPanels(
  * panels in reading order (none means the page is shown whole), the part left once the blank
  * border is cropped off ([crop]; null = the whole page), and its [levels] for scan clean-up
  * (null = not known, drawn as it is). [doubtful]: the detector wasn't sure, so Panels mode shows
- * the whole page first, then [panels] (CLAUDE.md 12, "Views").
+ * the whole page first, then [panels] (CLAUDE.md 12, "Views"). [sections]: the page has no
+ * panels, and [panels] are its sections instead, top to bottom (CLAUDE.md 12, "Sections").
  */
 @Serializable
 data class PagePanels(
@@ -32,6 +33,7 @@ data class PagePanels(
     val crop: PanelBox? = null,
     val levels: LevelsBox? = null,
     val doubtful: Boolean = false,
+    val sections: Boolean = false,
 ) {
     val rects: List<PixelRect> get() = panels.map { it.rect }
 }
@@ -73,14 +75,33 @@ data class LevelsBox(val black: List<Int>, val white: List<Int>) {
 }
 
 /**
- * One panel's edges, in page pixels (right and bottom just past the panel, as [PixelRect]), and
- * its [ink] along its longer side ([panelInk]; null = not measured: a long panel is cut evenly).
+ * One panel's edges, in page pixels (right and bottom just past the panel, as [PixelRect]), its
+ * [ink] along its longer side ([panelInk]; null = not measured: a long panel is cut evenly) and
+ * the speech [balloons] inside it ([findBalloons]; for close-ups).
  */
 @Serializable
-data class PanelBox(val left: Int, val top: Int, val right: Int, val bottom: Int, val ink: List<Int>? = null) {
+data class PanelBox(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+    val ink: List<Int>? = null,
+    val balloons: List<BalloonBox> = emptyList(),
+) {
     val rect: PixelRect get() = PixelRect(left, top, right, bottom)
 
     companion object {
-        fun of(rect: PixelRect, ink: List<Int>? = null) = PanelBox(rect.left, rect.top, rect.right, rect.bottom, ink)
+        fun of(rect: PixelRect, ink: List<Int>? = null, balloons: List<PixelRect> = emptyList()) =
+            PanelBox(rect.left, rect.top, rect.right, rect.bottom, ink, balloons.map(BalloonBox::of))
+    }
+}
+
+/** A speech balloon's edges, in page pixels. */
+@Serializable
+data class BalloonBox(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val rect: PixelRect get() = PixelRect(left, top, right, bottom)
+
+    companion object {
+        fun of(rect: PixelRect) = BalloonBox(rect.left, rect.top, rect.right, rect.bottom)
     }
 }

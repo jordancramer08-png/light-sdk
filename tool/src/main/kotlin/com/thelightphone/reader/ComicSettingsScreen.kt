@@ -158,6 +158,18 @@ class ComicSettingsScreen(
             onClick = { viewModel.setWholePageLast(!settings.wholePageLast) },
         )
         HairlineDivider()
+        OnOffRow(
+            label = "Speaker close-ups",
+            isOn = settings.closeUps,
+            onClick = { viewModel.setCloseUps(!settings.closeUps) },
+        )
+        HairlineDivider()
+        OnOffRow(
+            label = "Split pages with no panels",
+            isOn = settings.pageSections,
+            onClick = { viewModel.setPageSections(!settings.pageSections) },
+        )
+        HairlineDivider()
     }
 
     /** For every comic, in both modes. */

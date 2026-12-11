@@ -461,6 +461,10 @@ class ComicViewModel(
 
     fun setWholePageLast(on: Boolean) = changeSettings(_state.value.settings.copy(wholePageLast = on))
 
+    fun setCloseUps(on: Boolean) = changeSettings(_state.value.settings.copy(closeUps = on))
+
+    fun setPageSections(on: Boolean) = changeSettings(_state.value.settings.copy(pageSections = on))
+
     /**
      * "This page: spread / single page": the page shown is set by hand to the other way it
      * counts now. Set back to what its shape says, the hand-set choice is dropped.
@@ -539,7 +543,9 @@ class ComicViewModel(
             if (onView()) showStep(step, animated = false) else keepPlaceInSteps()
         }
         if (settings.rotateSpreads != old.rotateSpreads) relayoutPictures()
-        if (settings.groupSmallPanels != old.groupSmallPanels) restartPanels()
+        if (settings.groupSmallPanels != old.groupSmallPanels || settings.closeUps != old.closeUps || settings.pageSections != old.pageSections) {
+            restartPanels()
+        }
         if (settings.autoAdvance && !old.autoAdvance && _state.value.ended) advanceIfAsked()
         if (settings.margin != old.margin) {
             forgetAhead()
@@ -621,34 +627,42 @@ class ComicViewModel(
     /**
      * Page [index]'s views (CLAUDE.md 12, "Views"): its panels in reading order for the series'
      * direction (a spread's two pages one after the other), then small neighbours grouped, long
-     * panels divided, and a doubtful page's whole page first ([planViews]). None when it was set
-     * to be shown whole or wasn't looked at. Panels mode steps through these, and the saved
-     * "panel" is the view's number.
+     * panels divided, close-ups after wide panels, and a doubtful page's whole page first
+     * ([planViews]); or a page's sections, top to bottom (never on the comic's first page, its
+     * cover). None when it was set to be shown whole or wasn't looked at. Panels mode steps
+     * through these, and the saved "panel" is the view's number.
      */
     private fun panelsOf(index: Int): List<PixelRect> {
         val found = analyses[index] ?: return emptyList()
         if (pages[index] in _state.value.overrides.whole) return emptyList()
+        val settings = _state.value.settings
+        if (found.sections && (index == 0 || !settings.pageSections)) return emptyList()
         val crop = cropFor(index, found.pageWidth, found.pageHeight)
         val spread = spreadFor(index, crop.width, crop.height)
-        val settings = _state.value.settings
-        val ordered = orderPanels(found.rects, found.pageWidth, settings.direction, spread)
-        val inkOf = found.panels.associate { it.rect to it.ink }
-        val planned = ordered.map { PlannedPanel(it, inkOf[it]) }
+        val ordered = if (found.sections) found.rects else orderPanels(found.rects, found.pageWidth, settings.direction, spread)
+        val boxOf = found.panels.associateBy { it.rect }
+        val planned = ordered.map { rect -> PlannedPanel(rect, boxOf[rect]?.ink, boxOf[rect]?.balloons.orEmpty().map { it.rect }) }
         // Before the page area is measured, the phone's screen stands in.
         val width = if (screenWidth > 0) screenWidth else PHONE_SCREEN_WIDTH
         val height = if (screenHeight > 0) screenHeight else PHONE_SCREEN_HEIGHT
-        return planViews(planned, crop, width, height, settings.margin.fraction, settings.groupSmallPanels, found.doubtful)
+        return planViews(
+            planned, crop, width, height, settings.margin.fraction, settings.groupSmallPanels, found.doubtful,
+            closeUps = settings.closeUps, rightToLeft = settings.direction.isRightToLeft, sections = found.sections,
+        )
     }
 
     /**
      * Page [index]'s steps in Panels mode ([pageSteps]): its views, with the whole page before
      * them (Show whole page first; a doubtful page's first view already is the whole page) and
-     * after them (Show whole page last). A page with no views is one step, the whole page.
+     * after them (Show whole page last; a page cut into sections always ends whole). A page with
+     * no views is one step, the whole page.
      */
     private fun stepsOf(index: Int): List<Int> {
         val settings = _state.value.settings
-        val doubtful = analyses[index]?.doubtful == true
-        return pageSteps(panelsOf(index).size, settings.wholePageFirst, settings.wholePageLast, startsWhole = doubtful)
+        val found = analyses[index]
+        val doubtful = found?.doubtful == true
+        val sections = found?.sections == true
+        return pageSteps(panelsOf(index).size, settings.wholePageFirst, settings.wholePageLast, startsWhole = doubtful, endsWhole = sections)
     }
 
     /** A spread opens at the edge reading starts from: the left edge going forward left to right. */

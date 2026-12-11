@@ -48,6 +48,9 @@ enum class PanelTransition(val label: String, val moveMs: Int) {
  * [hideRestOfPage]: in Panels mode, everything outside the view shown is drawn black.
  * [wholePageFirst] / [wholePageLast]: in Panels mode, a page is shown whole before its first
  * view / after its last, as a step of its own that waits for a tap ([pageSteps]).
+ * [closeUps]: in Panels mode, a wide panel with speakers far apart gets a close-up round each
+ * one after it ([closeUps]). [pageSections]: in Panels mode, a page with no panels on a plain
+ * background is shown a band at a time, then whole ([findSections]).
  *
  * [margin], [rotateSpreads], [direction] and [spreads] are remembered per series (the comic's
  * folder), the rest for every comic. Clean up scans isn't here: it's remembered per folder ([CleanUp]).
@@ -64,4 +67,6 @@ data class ComicViewSettings(
     val hideRestOfPage: Boolean = true,
     val wholePageFirst: Boolean = false,
     val wholePageLast: Boolean = true,
+    val closeUps: Boolean = true,
+    val pageSections: Boolean = true,
 )

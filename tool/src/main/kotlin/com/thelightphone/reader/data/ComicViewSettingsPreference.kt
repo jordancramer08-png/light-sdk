@@ -37,6 +37,8 @@ class ComicViewSettingsPreference(private val dataStore: DataStore<Preferences>)
             hideRestOfPage = prefs[HIDE_REST_OF_PAGE] ?: true,
             wholePageFirst = prefs[WHOLE_PAGE_FIRST] ?: false,
             wholePageLast = prefs[WHOLE_PAGE_LAST] ?: true,
+            closeUps = prefs[CLOSE_UPS] ?: true,
+            pageSections = prefs[PAGE_SECTIONS] ?: true,
         )
     }
 
@@ -59,6 +61,8 @@ class ComicViewSettingsPreference(private val dataStore: DataStore<Preferences>)
             prefs[HIDE_REST_OF_PAGE] = settings.hideRestOfPage
             prefs[WHOLE_PAGE_FIRST] = settings.wholePageFirst
             prefs[WHOLE_PAGE_LAST] = settings.wholePageLast
+            prefs[CLOSE_UPS] = settings.closeUps
+            prefs[PAGE_SECTIONS] = settings.pageSections
         }
     }
 
@@ -79,6 +83,8 @@ class ComicViewSettingsPreference(private val dataStore: DataStore<Preferences>)
         private val HIDE_REST_OF_PAGE = booleanPreferencesKey("comic_hide_rest_of_page")
         private val WHOLE_PAGE_FIRST = booleanPreferencesKey("comic_whole_page_first")
         private val WHOLE_PAGE_LAST = booleanPreferencesKey("comic_whole_page_last")
+        private val CLOSE_UPS = booleanPreferencesKey("comic_close_ups")
+        private val PAGE_SECTIONS = booleanPreferencesKey("comic_page_sections")
 
         /** Every per-series key starts with this. */
         const val SERIES_PREFIX = "comic_series:"

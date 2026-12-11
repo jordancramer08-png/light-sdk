@@ -65,3 +65,25 @@ Things to check on the phone after installing. One section per phase of the Marv
 11. Open a very large comic (500 pages or more). Open PAGES: it should open quickly on your page. Scroll fast all the way to the end and back to the top. Scrolling should stay smooth, every row should show a block with its number or a picture, and the pictures should fill in where you stop. Then tap a page in the middle, close the grid, and turn pages for a while in both Panels and Full page mode: turns should feel as quick as before you opened the grid.
 12. Leave the grid while pictures are still filling in, and turn pages straight away: turns should not be slow.
 13. Removing a comic also removes its thumbnails: open PAGES on a comic you can send again and scroll so some pictures are made. Close the grid, open ⋯, DETAILS, REMOVE FROM PHONE, REMOVE. Send the comic again and open PAGES: the pages should fill in one by one again (made fresh, not left over from before).
+
+## Phase 6 - Smarter views
+
+Before these checks, send two or three recent comics again with `scripts\Send Comics to Phone.cmd` (comics sent before this phase with panels found on the PC don't get the new views until they are sent again).
+
+1. The first page you open in each comic you read before may take a moment longer than usual, and say "Preparing…" briefly: the phone is looking at its pages again for balloons and sections. This happens once per page. Your place in each comic should be the same as before.
+2. Open ⋯ in a comic. Under "Panels mode, all comics" there should be two new rows after Show whole page last: "Speaker close-ups" and "Split pages with no panels", both On, each with the word On or Off and the switch icon.
+3. In Panels mode, read a recent comic until you reach a big, wide panel with two people talking far apart (one balloon on the left, one on the right). The whole panel should show first. Tap right: a closer view of the left speaker and their balloon, filling the screen top to bottom. Tap right again: the right speaker and their balloon. Tap right again: the next panel.
+4. On that panel, tap left from the second close-up: you should go back to the first close-up, then to the whole panel. Swipes should do the same as taps.
+5. Check that the close-ups never cut a balloon in half, and that a close-up only ever shows part of its own panel (with Hide rest of page On, the rest of the screen is black).
+6. A long wide panel that was already shown in two halves before should still be shown in two halves, and the cut between them should not go through a speech balloon.
+7. Small panels, and panels with only one speaker, should look exactly as before: no extra views.
+8. In a right-to-left (manga) series, the close-ups in a wide panel should go right speaker first, then left.
+9. Find a page with no panels found (it showed whole before) that has clear blank bands across it, for example a page of panel rows on a black background, or a text or credits page with blank space between its parts. In Panels mode it should show its parts one at a time from top to bottom, then the whole page, and then the next tap goes to the next page. This should happen even with Show whole page last Off.
+10. The comic's first page (its cover) should always show as one whole page, never in parts.
+11. A page with art running down its whole height (for example Marvel's recap page with the hero beside the credits) should still show as one whole page.
+12. Pages that start with the whole page because the app was unsure of their panels should still start whole, then go through their panels, as before.
+13. Turn "Speaker close-ups" Off in ⋯: on the page with the close-ups, the panel should now be a single view. Turn it back On: the close-ups come back. Do the same with "Split pages with no panels" on a split page: Off shows it whole in one step.
+14. Close the comic on a close-up or on one part of a split page, and open it again: it should open on the same view.
+15. Double-tap in Full page mode on a speaker inside a wide panel that has close-ups: Panels mode should open on the close-up under your finger.
+16. Use the page slider and the PAGES grid to jump to a split page: it should open on its first part.
+17. Turn pages quickly through a whole comic in Panels mode: turns should feel as quick as before.

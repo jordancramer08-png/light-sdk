@@ -8,13 +8,18 @@ import kotlin.math.roundToInt
  * The view planner (CLAUDE.md 12, "Views"): between the detector and the viewer, a page's
  * panels (already in reading order) become the "views" Panels mode steps through. Tiny panels
  * side by side in a row are shown together, a panel far taller or wider than the screen is
- * shown in 2 or 3 parts, and a doubtful page starts with the whole page. Plain Kotlin, tested
+ * shown in 2 or 3 parts, a wide panel with balloons far apart gets close-ups after it
+ * ([closeUps]), a page cut into sections steps through them ([findSections]), and a doubtful page
+ * starts with the whole page. Plain Kotlin, tested
  * on the PC. (The merge-and-divide idea comes from chika, github.com/batunii/chika; none of
  * its code is used.)
  */
 
-/** A panel as the planner gets it: its box in page pixels and its ink along its longer side ([panelInk]; null = not known). */
-data class PlannedPanel(val rect: PixelRect, val ink: List<Int>? = null)
+/**
+ * A panel as the planner gets it: its box in page pixels, its ink along its longer side
+ * ([panelInk]; null = not known) and the speech balloons inside it ([findBalloons], page pixels).
+ */
+data class PlannedPanel(val rect: PixelRect, val ink: List<Int>? = null, val balloons: List<PixelRect> = emptyList())
 
 /** The Light Phone III's screen, used before the viewer has measured its page area. */
 const val PHONE_SCREEN_WIDTH = 1080
@@ -46,6 +51,8 @@ const val INK_SLICES = 48
  * shown (page pixels), the screen is [screenWidth] × [screenHeight] with [marginFraction] of
  * its shorter side left round a view (as [panelZoom]). [groupSmall]: the Group small panels
  * setting. [doubtful]: the detector wasn't sure, so the whole page (the [crop]) comes first.
+ * [closeUps]: the Speaker close-ups setting; [rightToLeft] orders them from the right.
+ * [sections]: [panels] are a page's sections ([findSections]), shown just as they are.
  * Views come back in page pixels.
  */
 fun planViews(
@@ -56,16 +63,44 @@ fun planViews(
     marginFraction: Float = PANEL_MARGIN_FRACTION,
     groupSmall: Boolean = true,
     doubtful: Boolean = false,
+    closeUps: Boolean = true,
+    rightToLeft: Boolean = false,
+    sections: Boolean = false,
 ): List<PixelRect> {
     if (panels.isEmpty() || crop.isEmpty || screenWidth <= 0 || screenHeight <= 0) return emptyList()
+    if (sections) return panels.map { it.rect }
     val screen = ViewScreen(crop, screenWidth, screenHeight, marginFraction)
     val views = mutableListOf<PixelRect>()
     if (doubtful) views += crop
-    val groups = if (groupSmall) groupSmallPanels(panels, screen) else panels.map { listOf(it) }
+    val own = ownBalloons(panels)
+    val groups = if (groupSmall) groupSmallPanels(own, screen) else own.map { listOf(it) }
     for (group in groups) {
-        views += if (group.size == 1) divided(group[0], screen) else listOf(group.map { it.rect }.reduce(::spanOf))
+        if (group.size > 1) {
+            views += group.map { it.rect }.reduce(::spanOf)
+            continue
+        }
+        val parts = divided(group[0], screen)
+        views += parts
+        if (closeUps && parts.size == 1) views += closeUpsOf(group[0], screen, rightToLeft)
     }
     return views
+}
+
+/** Each panel with only its own balloons: one whose middle is inside another panel belongs to that panel (boxes can overlap). */
+private fun ownBalloons(panels: List<PlannedPanel>): List<PlannedPanel> = panels.map { panel ->
+    if (panel.balloons.isEmpty()) return@map panel
+    val kept = panel.balloons.filter { b ->
+        val x = (b.left + b.right) / 2
+        val y = (b.top + b.bottom) / 2
+        panels.none { it !== panel && x in it.rect.left until it.rect.right && y in it.rect.top until it.rect.bottom }
+    }
+    if (kept.size == panel.balloons.size) panel else panel.copy(balloons = kept)
+}
+
+/** A wide panel's close-ups ([closeUps]), when it shows too small to read its lettering easily. */
+private fun closeUpsOf(panel: PlannedPanel, screen: ViewScreen, rightToLeft: Boolean): List<PixelRect> {
+    if (panel.balloons.size < 2 || screen.zoomOf(panel.rect) >= CLOSE_UP_UNLESS_ZOOM) return emptyList()
+    return closeUps(panel.rect, panel.balloons, screen.roomX / screen.roomY, rightToLeft)
 }
 
 /** How big a box is shown: the fitted page's scale and the room left inside the margin. */
@@ -122,7 +157,9 @@ private fun divided(panel: PlannedPanel, screen: ViewScreen): List<PixelRect> {
     val parts = if (shape >= THREE_VIEWS_SHAPE) 3 else 2
     val start = if (tall) box.top else box.left
     val length = if (tall) box.height else box.width
-    val cuts = (1 until parts).map { k -> start + cutAt(panel.ink, length, k.toFloat() / parts) }
+    // Never through a balloon, when there's room to cut beside it.
+    val balloons = panel.balloons.map { if (tall) (it.top - start) until (it.bottom - start) else (it.left - start) until (it.right - start) }
+    val cuts = (1 until parts).map { k -> start + cutAt(panel.ink, length, k.toFloat() / parts, balloons) }
     val edges = listOf(start) + cuts + (start + length)
     return edges.zipWithNext { from, to ->
         if (tall) PixelRect(box.left, from, box.right, to) else PixelRect(from, box.top, to, box.bottom)
@@ -133,17 +170,25 @@ private fun divided(panel: PlannedPanel, screen: ViewScreen): List<PixelRect> {
  * Where to cut (pixels from the panel's start, of [length]) near [share] of the way along: the
  * emptiest slice of its [ink] within [CUT_REACH], each slice counted with its neighbours so the
  * gap between two lines of lettering in a balloon never looks empty. Ties go to the slice
- * nearest the even split. Without ink, the even split.
+ * nearest the even split. Without ink, the even split. [balloons] are spans (pixels from the
+ * panel's start) the cut should stay out of: slices inside one are passed over while there are
+ * others within reach (without ink, the nearest clear slice to the even split).
  */
-fun cutAt(ink: List<Int>?, length: Int, share: Float): Int {
+fun cutAt(ink: List<Int>?, length: Int, share: Float, balloons: List<IntRange> = emptyList()): Int {
     val even = (length * share).roundToInt()
-    if (ink == null || ink.size < 3) return even
-    val slices = ink.size
+    val slices = ink?.size?.takeIf { it >= 3 } ?: INK_SLICES
     val aim = share * slices - 0.5f
     val from = ((share - CUT_REACH) * slices).roundToInt().coerceIn(1, slices - 2)
     val to = ((share + CUT_REACH) * slices).roundToInt().coerceIn(from, slices - 2)
-    val best = (from..to).minWith(compareBy<Int>({ ink[it - 1] + 2 * ink[it] + ink[it + 1] }, { kotlin.math.abs(it - aim) }))
-    return ((best + 0.5f) * length / slices).roundToInt().coerceIn(1, length - 1)
+    fun at(slice: Int) = ((slice + 0.5f) * length / slices).roundToInt().coerceIn(1, length - 1)
+    val clear = (from..to).filter { slice -> balloons.none { at(slice) in it } }
+    if (ink == null || ink.size < 3) {
+        if (balloons.none { even in it } || clear.isEmpty()) return even
+        return at(clear.minBy { kotlin.math.abs(it - aim) })
+    }
+    val candidates = clear.ifEmpty { (from..to).toList() }
+    val best = candidates.minWith(compareBy<Int>({ ink[it - 1] + 2 * ink[it] + ink[it + 1] }, { kotlin.math.abs(it - aim) }))
+    return at(best)
 }
 
 /**

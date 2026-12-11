@@ -20,7 +20,7 @@ import kotlin.test.Test
  * dashed yellow line, the panels as numbered boxes, and — when it fell back to the whole page —
  * red bands, a "0" and what the region detector found in thin gray. Each page is also run
  * through the old detector (XY-cut only, no crop or levels) so the summary shows both hit rates.
- * Takes up to [PAGES_PER_COMIC] pages spread through each comic. READER_TEST_COMICS_LIMIT caps
+ * Takes up to [PAGES_PER_COMIC] pages (or READER_TEST_PAGES_PER_COMIC) spread through each comic. READER_TEST_COMICS_LIMIT caps
  * how many comics (the first ones by name). Skipped when READER_TEST_COMICS is unset.
  *
  * The Android test classpath has no javax.imageio, so pages are decoded by the PC helper
@@ -64,6 +64,11 @@ class PanelReportTest {
         val method: PanelMethod = PanelMethod.NONE,
         /** The share of the page's area the crop cut off. */
         val cropped: Double = 0.0,
+        /** Sections on a page with no panels, balloons found in its panels, close-up views made. */
+        val sections: Int = 0,
+        val balloons: Int = 0,
+        val closeUps: Int = 0,
+        val closeUpPanels: Int = 0,
     )
 
     @Test
@@ -90,7 +95,7 @@ class PanelReportTest {
                 val pages = samplePages(comic, temp)
                 decodePages(pages.map { it.second }, temp)
                 pages.forEachIndexed { i, (name, _) ->
-                    results.add(reportPage(comic.name, comicIndex + 1, name, File(temp, "$i.page"), outDir))
+                    results.add(reportPage(comic.name, comicIndex + 1, i + 1, name, File(temp, "$i.page"), outDir))
                 }
             } catch (e: Exception) {
                 results.add(PageResult(comic.name, "-", "", 0, "ERROR: ${e.message}"))
@@ -119,8 +124,9 @@ class PanelReportTest {
     }
 
     private fun <T> spread(items: List<T>): List<T> {
-        if (items.size <= PAGES_PER_COMIC) return items
-        return (0 until PAGES_PER_COMIC).map { items[it * (items.size - 1) / (PAGES_PER_COMIC - 1)] }.distinct()
+        val count = System.getenv("READER_TEST_PAGES_PER_COMIC")?.toIntOrNull()?.coerceAtLeast(2) ?: PAGES_PER_COMIC
+        if (items.size <= count) return items
+        return (0 until count).map { items[it * (items.size - 1) / (count - 1)] }.distinct()
     }
 
     /** Runs the ImageIO helper: picture number i becomes temp/i.page (see PagePictures.java). */
@@ -141,7 +147,7 @@ class PanelReportTest {
 
     private class Preview(val width: Int, val height: Int, val rgb: ByteArray)
 
-    private fun reportPage(comic: String, comicNumber: Int, pageName: String, pageFile: File, outDir: File): PageResult {
+    private fun reportPage(comic: String, comicNumber: Int, pageNumber: Int, pageName: String, pageFile: File, outDir: File): PageResult {
         if (!pageFile.isFile) return PageResult(comic, pageName, "", 0, "can't decode")
         DataInputStream(pageFile.inputStream().buffered()).use { input ->
             val width = input.readInt()
@@ -164,7 +170,7 @@ class PanelReportTest {
             val reason = look.note.takeIf { look.panels.isEmpty() && it.isNotEmpty() } ?: fallbackReason(look.candidates, crop)
             val why = if (look.panels.isEmpty()) "$reason: ${look.candidates.size} pieces, " else if (look.note.isNotEmpty()) "${look.note}, " else ""
 
-            val imageName = "%03d-%s.png".format(comicNumber, File(pageName).nameWithoutExtension.take(40))
+            val imageName = "%03d-%02d-%s.png".format(comicNumber, pageNumber, File(pageName).nameWithoutExtension.take(40))
                 .replace(Regex("[^A-Za-z0-9._-]"), "_")
             val cleaned = cleanedUp(small, look.levels, CleanUp.AUTO)
             val preview = Preview(small.width, small.height, ByteArray(small.width * small.height * 3) { i ->
@@ -174,10 +180,31 @@ class PanelReportTest {
             if (look.panels.isEmpty()) drawCandidates(preview, look.candidates, scale)
             drawCrop(preview, crop, scale)
             drawPanels(preview, look.panels, scale)
+            // Phase 6: sections (thick green, numbered), balloons (thin white) and close-ups (dashed magenta), as the phone plans them.
+            // The viewer never cuts a comic's first page (its cover) into sections; the first page sampled is it.
+            val sections = if (pageNumber == 1) emptyList() else look.sections
+            drawSections(preview, sections, scale)
+            val balloons = look.balloons.flatten()
+            for (b in balloons) drawBox(preview, b, scale, BALLOON_COLOR, 2)
+            val planned = look.panelsToStep.mapIndexed { i, p -> PlannedPanel(p, null, look.balloons.getOrNull(i).orEmpty()) }
+            val withCloseUps = planViews(planned, crop, PHONE_SCREEN_WIDTH, PHONE_SCREEN_HEIGHT, 0f, doubtful = look.doubtful)
+            val without = planViews(planned, crop, PHONE_SCREEN_WIDTH, PHONE_SCREEN_HEIGHT, 0f, doubtful = look.doubtful, closeUps = false)
+            val closeUps = withCloseUps.filter { it !in without }
+            for (c in closeUps) drawDashed(preview, c, scale, CLOSE_UP_COLOR)
+            val closeUpPanels = planned.count { p -> closeUps.any { c -> c.top == p.rect.top && c.bottom == p.rect.bottom && c.left >= p.rect.left && c.right <= p.rect.right } }
             File(outDir, imageName).writeBytes(png(preview))
+            val extra = buildString {
+                if (sections.isNotEmpty()) append(", ${sections.size} sections")
+                else if (look.sections.isNotEmpty()) append(", cover not cut")
+                if (balloons.isNotEmpty()) append(", ${balloons.size} balloons")
+                if (closeUps.isNotEmpty()) append(", ${closeUps.size} close-ups")
+            }
             val note = "$why${look.method.name.lowercase()}, old ${old.size}, crop ${(cropped * 100).roundToInt()}%, " +
-                "$millis ms, gutter ${look.gutter}, ${width}x$height"
-            return PageResult(comic, pageName, imageName, look.panels.size, note, old.size, look.method, cropped)
+                "$millis ms, gutter ${look.gutter}, ${width}x$height$extra"
+            return PageResult(
+                comic, pageName, imageName, look.panels.size, note, old.size, look.method, cropped,
+                sections.size, balloons.size, closeUps.size, closeUpPanels,
+            )
         }
     }
 
@@ -231,6 +258,40 @@ class PanelReportTest {
         for (y in top..bottom step 12) {
             fill(preview, left, y, left + 2, minOf(bottom, y + 6), CROP_COLOR)
             fill(preview, right - 2, y, right, minOf(bottom, y + 6), CROP_COLOR)
+        }
+    }
+
+    /** A page's sections: thick green boxes, numbered. */
+    private fun drawSections(preview: Preview, sections: List<PixelRect>, scale: Double) {
+        sections.forEachIndexed { i, s ->
+            drawBox(preview, s, scale, SECTION_COLOR, 5)
+            label(preview, "${i + 1}", (s.left * scale).roundToInt(), (s.top * scale).roundToInt() + 6, SECTION_COLOR)
+        }
+    }
+
+    private fun drawBox(preview: Preview, p: PixelRect, scale: Double, color: Int, thickness: Int) {
+        val left = (p.left * scale).roundToInt()
+        val top = (p.top * scale).roundToInt()
+        val right = (p.right * scale).roundToInt() - 1
+        val bottom = (p.bottom * scale).roundToInt() - 1
+        fill(preview, left, top, right, top + thickness - 1, color)
+        fill(preview, left, bottom - thickness + 1, right, bottom, color)
+        fill(preview, left, top, left + thickness - 1, bottom, color)
+        fill(preview, right - thickness + 1, top, right, bottom, color)
+    }
+
+    private fun drawDashed(preview: Preview, p: PixelRect, scale: Double, color: Int) {
+        val left = (p.left * scale).roundToInt() + 6
+        val top = (p.top * scale).roundToInt() + 6
+        val right = (p.right * scale).roundToInt() - 7
+        val bottom = (p.bottom * scale).roundToInt() - 7
+        for (x in left..right step 10) {
+            fill(preview, x, top, minOf(right, x + 5), top + 2, color)
+            fill(preview, x, bottom - 2, minOf(right, x + 5), bottom, color)
+        }
+        for (y in top..bottom step 10) {
+            fill(preview, left, y, left + 2, minOf(bottom, y + 5), color)
+            fill(preview, right - 2, y, right, minOf(bottom, y + 5), color)
         }
     }
 
@@ -328,6 +389,8 @@ class PanelReportTest {
             append("${pages.size - withPanels} pages fell back to the whole page\n")
             val reasons = pages.filter { it.panels == 0 }.groupingBy { it.note.substringBefore(':') }.eachCount()
             append("Fallbacks: ${reasons.entries.joinToString { "${it.key} ${it.value}" }}\n")
+            append("Sections: on ${pages.count { it.sections > 0 }} pages (${pages.sumOf { it.sections }} sections); ")
+            append("balloons: ${pages.sumOf { it.balloons }}; close-ups: ${pages.sumOf { it.closeUps }} on ${pages.sumOf { it.closeUpPanels }} panels (${pages.count { it.closeUps > 0 }} pages)\n")
             var lastComic = ""
             for (r in results) {
                 if (r.comic != lastComic) append("\n== ${r.comic} ==\n").also { lastComic = r.comic }
@@ -336,7 +399,7 @@ class PanelReportTest {
             }
         }
         File(outDir, "summary.txt").writeText(text)
-        println(text.lineSequence().take(8).joinToString("\n"))
+        println(text.lineSequence().take(10).joinToString("\n"))
     }
 
     private fun writeIndex(results: List<PageResult>, outDir: File) {
@@ -361,6 +424,9 @@ class PanelReportTest {
         private const val FALLBACK_COLOR = 0xC80000
         private const val CANDIDATE_COLOR = 0x808080
         private const val CROP_COLOR = 0xFFD200
+        private const val SECTION_COLOR = 0x00B400
+        private const val BALLOON_COLOR = 0x00E5FF
+        private const val CLOSE_UP_COLOR = 0xFF00FF
         private val BOX_COLORS = listOf(0x0096FF, 0xFF7800, 0x00BE5A, 0xC800C8, 0xE61E3C)
 
         /** A 3 × 5 dot font for the panel numbers. */

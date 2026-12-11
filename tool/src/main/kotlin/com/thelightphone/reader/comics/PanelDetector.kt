@@ -27,9 +27,10 @@ const val PANEL_GRID_LONG_SIDE = 800
  * Bump when the page analysis changes (crop, levels or either panel detector), so cached pages
  * are looked at again. 2: auto-crop, scan levels and the connected-region detector. 3: balloon
  * bridges, bleeding panels, stray ink, slanted gutters, drawn borders, confidence and a second
- * look, page furniture.
+ * look, page furniture. 4: each panel's ink, doubtful pages kept with their panels. 5: speech
+ * balloons in each panel, and sections on pages with no panels.
  */
-const val PANEL_DETECTOR_VERSION = 4
+const val PANEL_DETECTOR_VERSION = 5
 
 /**
  * The detector's thresholds. The defaults were tuned on real pages (CLAUDE.md 12, part 3);

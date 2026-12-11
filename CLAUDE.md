@@ -133,7 +133,11 @@ reader/
                         gutterLevel, searchPanels / detectPanels / cutPanels (XY-cut), PanelTuning
                         (thresholds for both detectors), PANEL_DETECTOR_VERSION
     PageAnalysis.kt     analysePage (§12 part 6): crop, levels, then region detector, XY-cut, drawn
-                        borders, or none; furniture check, confidence, second look; tilesItsArea
+                        borders, or none; furniture check, confidence, second look; tilesItsArea;
+                        then sections (a page with no panels) and each panel's balloons; viewBoxes
+    Balloons.kt         findBalloons (white patches holding lettering) / balloonCandidates (with why
+                        not, for the report), closeUps (§12 "Close-ups": views round far-apart balloons)
+    PageSections.kt     findSections (§12 "Sections": a page with no panels cut along blank bands)
     PanelChecks.kt      PaperMask, frameEdges (drift-following), PanelDoubt / panelDoubts / isDoubtful,
                         looksLikeFurnitureLayout (ported from PanelsPlus), isMostlyTextOutside
     PageCrop.kt         findCrop (auto-crop), cropWithinPage, PixelRect.within / movedBy
@@ -147,8 +151,9 @@ reader/
                         filling the screen), between (the animated move between two zooms),
                         nextPanelSpot (where the next tap lands, to read it sharply ahead),
                         screenBoxOf / ScreenBox (Hide rest of page's box on the screen)
-    ViewPlanner.kt      planViews (§12 "Views": small panels grouped, long ones divided, a doubtful
-                        page whole first), cutAt (the emptiest line), panelInk
+    ViewPlanner.kt      planViews (§12 "Views": small panels grouped, long ones divided, close-ups
+                        after wide panels, sections as they are, a doubtful page whole first),
+                        cutAt (the emptiest line, never through a balloon), panelInk
   data/
     LibraryStore.kt     scans shared/books/*.epub, caches parsed books (and their covers);
                         removalBytes / remove (Remove from phone), isOnPhone
@@ -161,8 +166,8 @@ reader/
                         saved / read back as JPEG (phone only)
     FileSizes.kt        bytesUnder: a file's or a folder's bytes
     ComicMeta.kt        cached comic meta.json model (kotlinx-serialization)
-    ComicPanels.kt      cached panels.json model: ComicPanels, PagePanels (panels, crop, levels),
-                        PanelBox, LevelsBox
+    ComicPanels.kt      cached panels.json model: ComicPanels, PagePanels (panels, crop, levels,
+                        doubtful, sections), PanelBox (with ink and balloons), BalloonBox, LevelsBox
     ComicPageImages.kt  a page's bytes → a screen-fitted Bitmap of its crop for its PageLayout
                         (inSampleSize, then cut and scaled, then turned for a rotated spread),
                         BitmapRegionDecoder pieces for sharp zoom, turnLeft, and findPanels (a small
@@ -638,6 +643,8 @@ Built in parts (plus Comic details and Remove from phone, after part 6): 1 = PC 
 4 = panel-by-panel reading in the viewer (done); 5 = polish: spreads, reading ahead, huge
 comics, viewer settings, Next in folder (done); 6 = auto-crop, scan clean-up and the
 connected-region panel detector (done; "Page analysis" below). All six parts are built.
+Then the Marvel study's phases 1–6 (`docs/MARVEL_APP_STUDY.md` §E); phase 6, "Smarter views",
+added speaker close-ups and page sections ("Close-ups" and "Sections" below).
 
 **PC side.** `scripts\Send Comics to Phone.cmd` (→ `send-comics.ps1`). Jordan's comics are in
 `D:\Comics` (~7,700 files, reading-order folders up to 5 deep, e.g. `DC Comics\01. Book I -
@@ -700,12 +707,16 @@ code as on the phone. Run with Java (`JAVA_HOME`, Android Studio's `jbr`, or PAT
   final page (`PanelFinder`, below).
 - `--samples`: for 3 pages spread through the comic (`samplePageNumbers`: 2nd, middle, 80%),
   `<folder>/<comic>/<page>-1-before.jpg`, `-2-after.jpg`, `-3-panels.jpg` (boxes numbered).
-- Output `<name>.panels.json` (`PanelsFile`): `version` 1, `tool` (`TOOL_VERSION`, now 3: bump
+- Output `<name>.panels.json` (`PanelsFile`): `version` 1, `tool` (`TOOL_VERSION`, now 4: bump
   when what the tool does changes), `fileSize` (of the CBZ sent), `cropped`, `cleaned`, `pages`
   keyed by entry name → `pageWidth`, `pageHeight`, `panels` (left to right, as found), `crop`
   (null = none), `levels` (null when cleaned on the PC, so the phone's Clean up does nothing);
-  each panel box may carry `ink` (its ink along its longer side, `panelInk`), and a doubtful page
-  `"doubtful": true` with the panels it found (Views, below).
+  each panel box may carry `ink` (its ink along its longer side, `panelInk`) and `balloons` (a
+  list of `{left, top, right, bottom}`, Close-ups below), a doubtful page `"doubtful": true` with
+  the panels it found (Views, below), and a page with no panels `"sections": true` with its
+  sections as `panels` (Sections, below). TOOL_VERSION 4 (Smarter views) added balloons and
+  sections. The phone still reads a version-3 file (no balloons, no sections: those comics get
+  neither until sent again).
 - **Cache**: the script keeps each comic's panels file in `%LOCALAPPDATA%\LightReader\
   comic-panels\<sha1>.panels.json`, the key being the comic's full path, size, modified time,
   the choices and `TOOL_VERSION`; a cached comic is run with `--known-panels` (pages are still
@@ -899,7 +910,47 @@ overlay's top bar (it reads PANELS or FULL PAGE, the mode in use) or by a double
     800 px page) is measured when the page is looked at and cached with each panel (`PanelBox.ink`);
     without it the cut is even.
   - **Doubtful pages** (Page analysis step 6): instead of no panels, the page keeps what was found
-    with `doubtful` set; its first view is the whole page (its crop), then its panels.
+    with `doubtful` set; its first view is the whole page (its crop), then its panels. A doubtful
+    page is never cut into sections.
+  - **Close-ups** (Marvel study gap #13; `comics/Balloons.kt`; Comic Settings, "Panels mode, all
+    comics", **Speaker close-ups**, key `comic_close_ups`, a boolean; missing = On): a panel that
+    isn't grouped or divided, shows at under 2× (`CLOSE_UP_UNLESS_ZOOM`), and holds balloons in at
+    least 2 places gets, after the whole panel, one view per group of balloons, in reading order
+    (right to left in a right-to-left series): the panel's full height, as wide as that height at
+    the screen's shape (wider if its balloons need it), centred on them and kept inside the panel
+    (`closeUps`). Balloons are grouped left to right while a group still fits in one such view (or
+    the next starts before the group ends). None when that width is over 70% of the panel
+    (`CLOSE_UP_MAX_SHARE`: hardly bigger), or for one group. A balloon whose middle lies in
+    another panel's box belongs to that panel (`ownBalloons`; boxes can overlap). The speaker is
+    usually beside or under their balloon; no figures are detected. A divided panel's cut (above)
+    is never put through a balloon while a slice clear of balloons lies within reach (`cutAt(...,
+    balloons)`). Switching it goes back to the page's first view.
+  - **Balloons** (`findBalloons`, run on every panel to step through, on the leveled gray the
+    panels were found on, 800 px, or 1600 px after a second look; cached per panel as
+    `PanelBox.balloons`, page pixels): a 4-connected piece of pixels ≥ 215 (at most
+    30% of its panel, at least 100 px and 0.2% of it) whose holes (pixels inside its box not
+    reachable from the box's edge without crossing it) look like lettering: with the holes it
+    fills ≥ 45% of its box; ≥ 5 hole pieces (8-connected); holes 10–50% of it, none over 20%;
+    averaging ≤ 150 gray (letters shrunk to 800 px are gray at their edges, about 125–135 on real
+    pages; white art's holes are about 200); their middle height ≤ 45% of the piece and ≤ 3% of the
+    page. White art (sky, shirts) has no lettering, so it isn't taken; joined balloons are one box;
+    colored captions (Marvel's yellow boxes) are pulled to middle gray, so aren't found.
+  - **Sections** (Marvel study gap #14; `comics/PageSections.kt`, `findSections`; Comic Settings,
+    "Panels mode, all comics", **Split pages with no panels**, key `comic_page_sections`, a
+    boolean; missing = On): a page left with no panels (Page analysis step 7) whose border gives
+    a background gray (`gutterLevel`: light paper or a plain dark page) is cut along bands of that
+    background (pixels within 40) at least 1.5% of the page tall, right across it (a line counts
+    with ≤ 0.4% ink). Each piece's box has its blank columns trimmed; a first or last piece with
+    under 0.2% of the page's ink (a page number, a running head) is left out. Neighbours are
+    joined (the pair whose joined box shows biggest) until there are at most 4 (`MAX_SECTIONS`)
+    and none is under 8% of the page tall. Kept only with 2–4 sections, each showing at least
+    1.25× bigger than the whole page fitted (`MIN_SECTION_ZOOM`, on the phone's 1080 × 1240),
+    else the page stays whole. Cached as `PagePanels.sections` with the sections as its
+    `panels`. In Panels mode they're shown top to bottom as they are (no ordering, grouping,
+    dividing or close-ups), and the page always ends on the whole page, whatever Show whole page
+    last says (`pageSteps(endsWhole = true)`). Never on a comic's first page (its cover). Only
+    full-width bands are used: a page with art running down its whole height (Marvel's recap /
+    credits page, the hero beside the credits) stays whole.
 - **Panels off the main thread**: `ComicStore.panels` (panels.json, else detected) runs on its
   own one-at-a-time dispatcher, beside the picture decoding: the page shown first, then the
   next page in the reading direction, then the one before, so turning either way doesn't wait.
@@ -985,13 +1036,15 @@ overlay's top bar (it reads PANELS or FULL PAGE, the mode in use) or by a double
   "This page" (Panels on this page, Two-page spread), "This series" (Direction ‹ ›, Spreads ‹ ›,
   "Rotate spreads (Full page)", Panel margin ‹ None ›, Clean up scans ‹ Auto ›: Off, Auto,
   Strong, or "Done on PC"), "Panels mode, all comics" (Group small panels, Hide rest of page,
-  Show whole page first, Show whole page last), "All comics" (Crop margins, Auto-advance).
+  Show whole page first, Show whole page last, Speaker close-ups, Split pages with no panels),
+  "All comics" (Crop margins, Auto-advance).
   Bottom bar: ADD TO LIST (→ AddToListScreen) and DETAILS (→ ComicDetailsScreen, "Comic
   details" below). It's handed the open comic's `ComicViewModel` (the viewer stays open
   underneath), so each change applies at once and is saved as it was from the old overlay (a new
   margin re-zooms the panel shown; Crop margins reads the page again). Settings are remembered
   for every comic (`ComicViewSettingsPreference`: `comic_rotate_spreads`, `comic_crop_margins`,
-  `comic_hide_rest_of_page`, `comic_whole_page_first` and `comic_whole_page_last`, booleans;
+  `comic_hide_rest_of_page`, `comic_whole_page_first`, `comic_whole_page_last`,
+  `comic_close_ups` and `comic_page_sections`, booleans;
   missing/unknown = the default; the margin, mode, direction, spreads and Rotate spreads per
   series, below), except Clean up scans, remembered per folder (`ComicCleanUpPreference`: key
   `comic_clean_up:<folder path>`, "" for the top folder, the `CleanUp` name; missing/unknown =
@@ -1128,6 +1181,11 @@ phone by `ComicPageImages.findPanels` and on the PC by the report). A page is de
    otherwise the page is kept whole ("doubtful"; also with no `larger`). A doubtful page's panels
    are kept as its `candidates` (`PageLook.doubtful`, `panelsToStep`): the phone and the PC
    tool save them with `doubtful`, and Panels mode shows the whole page first (Views).
+7. **Sections and balloons** (Smarter views): a page left with no panels and not doubtful (also
+   "page furniture" and "text page") gets its `sections` (`findSections` on the cropped leveled
+   gray, the background from the whole page's border); then every panel to step through gets its
+   `balloons` (`findBalloons`). `PageLook.viewBoxes` = the panels to step through, else the
+   sections. Neither changes which pages have panels.
 
 **Region detector** (`RegionPanelDetector.kt`, `findRegionPanels`): gutter-colored pixels
 (`isGutterLevel`, same tolerance as the XY-cut) are flooded from the crop's border; everything
@@ -1205,13 +1263,15 @@ shrunk by averaging to 800 px on its long side (`shrinkToLongSide`, `PANEL_GRID_
   strip), together covering ≥ 60% (`minCoverage`).
 - Panels come back in the page's own pixels (`PixelRect`, rounded outward).
 - **Cache**: `ComicStore.panels(meta, page)` reads `comic-library/<id>/panels.json`
-  (`ComicPanels`: `version` = `PANEL_DETECTOR_VERSION`, now 4 (views: ink and doubtful pages), `pages` keyed by the page's name
-  in the CBZ → `PagePanels(pageWidth, pageHeight, panels, crop, levels, doubtful)`: panels in page pixels,
+  (`ComicPanels`: `version` = `PANEL_DETECTOR_VERSION`, now 5 (4: views: ink and doubtful pages;
+  5: balloons and sections), `pages` keyed by the page's name
+  in the CBZ → `PagePanels(pageWidth, pageHeight, panels, crop, levels, doubtful, sections)`: panels in page pixels,
   an empty list = whole page; `crop` a `PanelBox`, null = nothing cropped; `levels` a
   `LevelsBox(black [r, g, b], white [r, g, b])`), else looks and adds the page (written to a
   temp file, then moved over). A page that can't be read isn't cached. Bump
   `PANEL_DETECTOR_VERSION` when any step of the page analysis changes; the file goes with the
-  comic's folder when the comic changes.
+  comic's folder when the comic changes. A bump only makes panels.json stale: meta.json, the row
+  cover and the page grid's thumbnails stay.
 - **Known misses** (XY-cut): panels whose rows overlap by a few pixels or aren't straight (no
   clean gutter across), slanted panels, and side-by-side panels with no full-height gutter
   (kept as one box). Rarely, caption boxes on a splash or bright art are taken for panels.
@@ -1221,13 +1281,18 @@ shrunk by averaging to 800 px on its long side (`shrinkToLongSide`, `PANEL_GRID_
   15% of a flat, nearly white sky running off the top of a borderless page.
 - **Report test** `PanelReportTest` (skipped unless `READER_TEST_COMICS` is set;
   `READER_TEST_COMICS_LIMIT` = first N comics; `READER_TEST_PANELS` = other thresholds, e.g.
-  `gutterShare=0.97,gutterTolerance=48,minPanelFill=0.75`): 10 pages spread through each CBZ /
+  `gutterShare=0.97,gutterTolerance=48,minPanelFill=0.75`; `READER_TEST_PAGES_PER_COMIC` = other
+  than 10 pages a comic): 10 pages spread through each CBZ /
   CBR under the folder, run through `analysePage` exactly as on the phone, and through the old
   XY-cut alone (no crop or levels) for comparison. Overlays in
   `tool/build/panel-report/<folder>/` (the page drawn with Clean up scans Auto, the crop as a
   dashed yellow line, numbered panel boxes; a fallback page gets red bands, a "0" and the region
-  detector's pieces in thin gray) with `index.html` and `summary.txt` (new and old hit rates,
-  regions / XY-cut counts, crop, fallbacks and why; per page the method and the old count). The
+  detector's pieces in thin gray; sections as thick green numbered boxes, balloons as thin cyan
+  boxes, close-ups as dashed magenta boxes, planned as the phone plans them at margin None; image
+  names `<comic>-<page>-<name>.png`) with `index.html` and `summary.txt` (new and old hit rates,
+  regions / XY-cut counts, crop, fallbacks and why, sections, balloons and close-ups; per page the
+  method and the old count). Run it with `--rerun` (the env vars aren't Gradle inputs, so an
+  unchanged test is otherwise skipped as up to date). The
   Android test classpath has no `javax.imageio`, so pages are decoded by the PC helper
   `scripts/panel-report/PagePictures.java` (run with the JDK's `java`; outside `tool/src`,
   where `.java` files are banned), which shrinks each page by a power of 2 as the phone does and
@@ -1244,6 +1309,19 @@ shrunk by averaging to 800 px on its long side (`shrinkToLongSide`, `PANEL_GRID_
   slanted gutters (Earth-One 99, Rebirth 42). Fallbacks are mostly covers, splashes, slanted
   layouts and (Rebirth) borderless art bleeding into black gutters. The part 6 run's summaries
   and overlays are kept in `tool/build/panel-report-before/` for comparison.
+  **Smarter views run** (Marvel phase 6, PANEL_DETECTOR_VERSION 5), before → after, panels
+  unchanged on every page: Earth-One 15 × 10: 114 of 150 (687 panels) → 114 of 150 (687); Rebirth
+  10 × 10: 44 of 100 (223) → 44 (223); Marvel Armageddon (2025–26, digital) 10 × 10: 48 of 100
+  (221) → 48 (221); Marvel Phoenix Rising (1972–81 scans) 8 × 10: 60 of 80 (320) → 60 (320). New:
+  balloons found Earth-One 889, Rebirth 156, Armageddon 297, Phoenix Rising 515 (checked by eye on
+  about 15 pages of each kind: no white art taken for a balloon; some balloons missed, mostly ones
+  joined to others or to a panel's edge); close-ups on Earth-One 10 panels (9 pages), Rebirth 2,
+  Armageddon 1, Phoenix Rising 4 (most wide panels are already divided in two, now between their
+  balloons); sections on Earth-One 0 pages, Rebirth 1, Armageddon 4 (pages of panel rows on black
+  or dark gutters the panel detectors missed; the recap / credits pages have art down their
+  height and stay whole), Phoenix Rising 0. All three Armageddon comics page by page (86 pages):
+  close-ups on 3 panels, sections on 1 page. The before run's summaries are kept in
+  `tool/build/phase6-before/`.
 
 **Comic details** (`comics/ComicDetails.kt`, plain Kotlin). `ComicDetails`: series, issue,
 volume, title (the story's), year + month, writer, artists, publisher, summary, page count,

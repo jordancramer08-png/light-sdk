@@ -1,6 +1,7 @@
 package com.thelightphone.reader.data
 
 import com.thelightphone.reader.comics.ComicItemKind
+import com.thelightphone.reader.comics.PANEL_DETECTOR_VERSION
 import com.thelightphone.reader.comics.PageLevels
 import com.thelightphone.reader.comics.PixelRect
 import java.io.ByteArrayOutputStream
@@ -342,6 +343,50 @@ class ComicStoreTest {
             .writeText("""{"version":0,"pages":{"1.jpg":{"pageWidth":1,"pageHeight":1,"panels":[]}}}""")
         assertNull(store.cachedPanels(meta, "1.jpg"))
         assertEquals(2, store.panels(meta, "1.jpg")?.panels?.size)
+    }
+
+    @Test
+    fun aNewDetectorVersionLooksAgainButKeepsThePageGridsThumbnails() {
+        addComic("a.cbz", "1.jpg" to byteArrayOf(2))
+        val meta = assertNotNull(store.prepared("a.cbz"))
+        assertTrue(saveThumbnail(meta, 0))
+        val panelsFile = File(cacheDir, "${ComicStore.cacheId("a.cbz")}/panels.json")
+        panelsFile.writeText("""{"version":${PANEL_DETECTOR_VERSION - 1},"pages":{"1.jpg":{"pageWidth":1,"pageHeight":1,"panels":[]}}}""")
+        val again = ComicStore(comicsDir, cacheDir, ::fakeSaveCover, ::fakeFindPanels)
+        assertEquals(2, again.panels(meta, "1.jpg")?.panels?.size)
+        assertTrue(again.thumbnailFile(meta, 0).isFile, "the thumbnails stay")
+        assertNotNull(again.cachedPanels(meta, "1.jpg"), "saved again for this version")
+    }
+
+    @Test
+    fun balloonsAndSectionsAreCachedWithThePage() {
+        val found = PagePanels(
+            100, 200,
+            listOf(PanelBox.of(PixelRect(0, 0, 100, 90), listOf(1, 2, 3), listOf(PixelRect(10, 10, 40, 30), PixelRect(60, 10, 90, 30)))),
+            sections = true,
+        )
+        val store = ComicStore(comicsDir, cacheDir, ::fakeSaveCover, { found })
+        addComic("a.cbz", "1.jpg" to byteArrayOf(2))
+        val meta = assertNotNull(store.prepared("a.cbz"))
+        store.panels(meta, "1.jpg")
+        val cached = assertNotNull(ComicStore(comicsDir, cacheDir, ::fakeSaveCover, ::fakeFindPanels).cachedPanels(meta, "1.jpg"))
+        assertTrue(cached.sections)
+        assertEquals(listOf(PixelRect(10, 10, 40, 30), PixelRect(60, 10, 90, 30)), cached.panels.single().balloons.map { it.rect })
+    }
+
+    @Test
+    fun aPanelsFileFromAnOlderPcToolStillReadsWithoutBalloons() {
+        addComic("a.cbz", "1.jpg" to byteArrayOf(2))
+        val size = File(comicsDir, "a.cbz").length()
+        File(comicsDir, "a.panels.json").writeText(
+            """{"version":1,"tool":3,"fileSize":$size,"pages":{
+            "1.jpg":{"pageWidth":100,"pageHeight":200,"panels":[{"left":0,"top":0,"right":50,"bottom":90,"ink":[1,2,3]}],"crop":null,"levels":null,"doubtful":true}}}""",
+        )
+        val meta = assertNotNull(store.prepared("a.cbz"))
+        val page = assertNotNull(store.panels(meta, "1.jpg"))
+        assertTrue(page.doubtful)
+        assertFalse(page.sections)
+        assertEquals(emptyList(), page.panels.single().balloons)
     }
 
     @Test

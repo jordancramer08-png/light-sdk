@@ -16,8 +16,10 @@ class PanelsFile(
 ) {
     /**
      * One page: its size, its panels left to right (none = shown whole), its crop and levels
-     * (null = none / not used), each panel's [ink] along its longer side (same order; empty =
-     * not measured) and whether the detector was [doubtful] (the phone then shows the whole page first).
+     * (null = none / not used), each panel's [ink] along its longer side and its speech
+     * [balloons] (same order; empty = not measured / none), whether the detector was [doubtful]
+     * (the phone then shows the whole page first), and whether [panels] are the [sections] of a
+     * page with no panels (top to bottom).
      */
     class PageEntry(
         val pageWidth: Int,
@@ -27,6 +29,8 @@ class PanelsFile(
         val levels: PageLevels?,
         val ink: List<List<Int>> = emptyList(),
         val doubtful: Boolean = false,
+        val balloons: List<List<PixelRect>> = emptyList(),
+        val sections: Boolean = false,
     )
 
     fun toJson(): String = buildString {
@@ -44,12 +48,13 @@ class PanelsFile(
             append(",\"panels\":[")
             page.panels.forEachIndexed { j, rect ->
                 if (j > 0) append(',')
-                append(box(rect, page.ink.getOrNull(j)))
+                append(box(rect, page.ink.getOrNull(j), page.balloons.getOrNull(j).orEmpty()))
             }
             append(']')
             append(",\"crop\":").append(page.crop?.let(::box) ?: "null")
             append(",\"levels\":").append(page.levels?.let(::levels) ?: "null")
             if (page.doubtful) append(",\"doubtful\":true")
+            if (page.sections) append(",\"sections\":true")
             append('}')
         }
         append("\n}}\n")
@@ -63,11 +68,15 @@ class PanelsFile(
          * Bump when what the tool does to pages, or how it finds panels, changes: the send
          * script's cache keys include it, so every comic is looked at again.
          */
-        const val TOOL_VERSION = 3
+        const val TOOL_VERSION = 4
 
-        private fun box(r: PixelRect, ink: List<Int>? = null): String {
-            val edges = "\"left\":${r.left},\"top\":${r.top},\"right\":${r.right},\"bottom\":${r.bottom}"
-            return if (ink == null) "{$edges}" else "{$edges,\"ink\":[${ink.joinToString(",")}]}"
+        private fun edges(r: PixelRect) = "\"left\":${r.left},\"top\":${r.top},\"right\":${r.right},\"bottom\":${r.bottom}"
+
+        private fun box(r: PixelRect, ink: List<Int>? = null, balloons: List<PixelRect> = emptyList()): String = buildString {
+            append('{').append(edges(r))
+            if (ink != null) append(",\"ink\":[").append(ink.joinToString(",")).append(']')
+            if (balloons.isNotEmpty()) append(",\"balloons\":[").append(balloons.joinToString(",") { "{${edges(it)}}" }).append(']')
+            append('}')
         }
 
         private fun levels(l: PageLevels) =

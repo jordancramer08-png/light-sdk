@@ -35,14 +35,15 @@ const val WHOLE_PAGE = -1
  * The steps of one page in Panels mode, in reading order: each is a view's number (0-based) or
  * [WHOLE_PAGE]. [wholeFirst] and [wholeLast] are the Show whole page first / last settings.
  * [startsWhole]: the first view already is the whole page (a doubtful page), so no second whole
- * step goes before it. A page with no views is one step: the whole page.
+ * step goes before it. [endsWhole]: the page always ends whole, whatever [wholeLast] says (a page
+ * cut into sections: its bands are put back together). A page with no views is one step: the whole page.
  */
-fun pageSteps(viewCount: Int, wholeFirst: Boolean, wholeLast: Boolean, startsWhole: Boolean = false): List<Int> {
+fun pageSteps(viewCount: Int, wholeFirst: Boolean, wholeLast: Boolean, startsWhole: Boolean = false, endsWhole: Boolean = false): List<Int> {
     if (viewCount <= 0) return listOf(WHOLE_PAGE)
     val steps = mutableListOf<Int>()
     if (wholeFirst && !startsWhole) steps += WHOLE_PAGE
     steps += 0 until viewCount
-    if (wholeLast) steps += WHOLE_PAGE
+    if (wholeLast || endsWhole) steps += WHOLE_PAGE
     return steps
 }
 
